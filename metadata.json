@@ -1,0 +1,6 @@
+{
+  "name": "IronLedger — Precision Gym & Strength Tracker",
+  "description": "Record and analyze workouts, sets, reps, weights, and training history by date with volume telemetry and personal record detection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

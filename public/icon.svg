@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <g transform="translate(256, 256) rotate(-35) translate(-256, -256)">
+    <!-- Central Barbell Shaft -->
+    <rect x="116" y="242" width="280" height="28" rx="6" fill="#cbd5e1"/>
+    <!-- Left Inner Plate -->
+    <rect x="92" y="156" width="34" height="200" rx="10" fill="#f59e0b"/>
+    <!-- Left Outer Plate -->
+    <rect x="52" y="184" width="28" height="144" rx="8" fill="#fbbf24"/>
+    <!-- Left Collar -->
+    <rect x="28" y="232" width="18" height="48" rx="5" fill="#94a3b8"/>
+    <!-- Right Inner Plate -->
+    <rect x="386" y="156" width="34" height="200" rx="10" fill="#f59e0b"/>
+    <!-- Right Outer Plate -->
+    <rect x="432" y="184" width="28" height="144" rx="8" fill="#fbbf24"/>
+    <!-- Right Collar -->
+    <rect x="466" y="232" width="18" height="48" rx="5" fill="#94a3b8"/>
+  </g>
+</svg>

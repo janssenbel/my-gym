@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 & Phase 4.1: Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Reusable Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Pillar 2: Validation Blueprint for WorkoutEntry
+    function isValidWorkoutEntry(data) {
+      return data.keys().hasAll([
+        'userId',
+        'exercise',
+        'category',
+        'reps',
+        'weight',
+        'unit',
+        'setNumber',
+        'date',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId',
+        'exercise',
+        'category',
+        'reps',
+        'weight',
+        'unit',
+        'setNumber',
+        'date',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.userId is string &&
+      data.userId.size() >= 1 &&
+      data.userId.size() <= 128 &&
+      data.userId == request.auth.uid &&
+      data.exercise is string &&
+      data.exercise.size() >= 1 &&
+      data.exercise.size() <= 100 &&
+      data.category is string &&
+      data.category.size() >= 1 &&
+      data.category.size() <= 30 &&
+      data.category in ['Chest', 'Back', 'Legs', 'Shoulders', 'Arms', 'Core', 'Full Body', 'Cardio'] &&
+      data.reps is number &&
+      data.reps >= 1 &&
+      data.reps <= 1000 &&
+      data.weight is number &&
+      data.weight >= 0 &&
+      data.weight <= 2000 &&
+      data.unit is string &&
+      data.unit.size() >= 2 &&
+      data.unit.size() <= 3 &&
+      data.unit in ['kg', 'lbs'] &&
+      data.setNumber is number &&
+      data.setNumber >= 1 &&
+      data.setNumber <= 50 &&
+      data.date is string &&
+      data.date.size() == 10 &&
+      data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.notes is string &&
+      data.notes.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /workouts/{workoutId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(workoutId) &&
+        existing().userId == request.auth.uid;
+
+      allow list: if isVerifiedUser() &&
+        existing().userId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(workoutId) &&
+        isValidWorkoutEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(workoutId) &&
+        isValidWorkoutEntry(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: EditWorkoutDetails
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'exercise',
+            'category',
+            'reps',
+            'weight',
+            'unit',
+            'setNumber',
+            'date',
+            'notes',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(workoutId) &&
+        existing().userId == request.auth.uid;
+    }
+  }
+}
