@@ -417,6 +417,13 @@ function GymTrackerContent() {
   // PWA & iPhone Home Screen / Bookmark modal state
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const [showIphoneIconModal, setShowIphoneIconModal] = useState<boolean>(false);
+  const [showCsvExportModal, setShowCsvExportModal] = useState<boolean>(false);
+  const [csvExportData, setCsvExportData] = useState<{
+    filename: string;
+    content: string;
+    rowCount: number;
+  } | null>(null);
+  const [csvCopied, setCsvCopied] = useState<boolean>(false);
 
   // Editable workspace headline state
   const [workspaceHeadline, setWorkspaceHeadline] = useState<string>(() => {
@@ -921,8 +928,8 @@ function GymTrackerContent() {
     setSubmitting(false);
   };
 
-  // Export CSV (uses Blob + URL.createObjectURL for reliable downloads across desktop, iOS Safari, and PWA)
-  const handleExportCsv = () => {
+  // Build CSV payload from logged workouts
+  const buildCsvPayload = () => {
     const header = [
       'Date',
       'Workout / Exercise',
@@ -954,33 +961,157 @@ function GymTrackerContent() {
       calculateEpley1RM(w.weight, w.reps),
       `"${w.notes.replace(/"/g, '""')}"`,
     ]);
-    const csvString = [header.join(','), ...rows.map((r) => r.join(','))].join(
+    const content = [header.join(','), ...rows.map((r) => r.join(','))].join(
       '\r\n'
     );
     const filename = `${(appName || 'ironledger')
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, '-')}-workouts-${getTodayIsoDate()}.csv`;
 
-    const blob = new Blob(['\uFEFF' + csvString], {
+    return {
+      filename,
+      content,
+      rowCount: sortedForExport.length,
+    };
+  };
+
+  // Trigger native iOS / mobile Share Sheet ("Save to Files" on iPhone)
+  const handleShareCsvFile = async (payload?: {
+    filename: string;
+    content: string;
+    rowCount: number;
+  }) => {
+    const target = payload || csvExportData || buildCsvPayload();
+    try {
+      const csvFile = new File(['\uFEFF' + target.content], target.filename, {
+        type: 'text/csv;charset=utf-8',
+      });
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.canShare &&
+        navigator.canShare({ files: [csvFile] })
+      ) {
+        await navigator.share({
+          files: [csvFile],
+          title: target.filename,
+        });
+        setSettingsFeedback(
+          `Opened iPhone Share Sheet for ${target.filename}. Tap "Save to Files" to save on your iPhone.`
+        );
+        return true;
+      }
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({
+          title: target.filename,
+          text: target.content,
+        });
+        setSettingsFeedback(
+          `Opened iPhone Share Sheet for ${target.filename}.`
+        );
+        return true;
+      }
+    } catch (err) {
+      // If user cancelled the native share sheet, keep modal open so they can copy or download
+      if (err instanceof Error && err.name === 'AbortError') {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Copy CSV text to clipboard (works on iPhone Safari, Home Screen PWA, and all browsers)
+  const handleCopyCsvText = async (payload?: {
+    filename: string;
+    content: string;
+    rowCount: number;
+  }) => {
+    const target = payload || csvExportData || buildCsvPayload();
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(target.content);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const textArea = document.createElement('textarea');
+        textArea.value = target.content;
+        textArea.style.position = 'fixed';
+        textArea.style.top = '0';
+        textArea.style.left = '0';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        textArea.setSelectionRange(0, target.content.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(textArea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCsvCopied(true);
+      setSettingsFeedback(
+        `Copied ${target.rowCount} workout ${
+          target.rowCount === 1 ? 'set' : 'sets'
+        } as CSV to clipboard.`
+      );
+      setTimeout(() => setCsvCopied(false), 3500);
+    }
+  };
+
+  // Direct browser file download helper
+  const triggerBrowserCsvDownload = (payload?: {
+    filename: string;
+    content: string;
+    rowCount: number;
+  }) => {
+    const target = payload || csvExportData || buildCsvPayload();
+    const blob = new Blob(['\uFEFF' + target.content], {
       type: 'text/csv;charset=utf-8;',
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', filename);
+    link.setAttribute('download', target.filename);
     link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     setTimeout(() => {
       URL.revokeObjectURL(url);
-    }, 1500);
+    }, 3000);
 
     setSettingsFeedback(
-      `Downloaded ${filename} (${sortedForExport.length} ${
-        sortedForExport.length === 1 ? 'set' : 'sets'
+      `Exported ${target.filename} (${target.rowCount} ${
+        target.rowCount === 1 ? 'set' : 'sets'
       }).`
     );
+  };
+
+  // Main CSV export handler (supports iPhone Safari, iPhone Home Screen PWA, and Desktop)
+  const handleExportCsv = async () => {
+    const payload = buildCsvPayload();
+    setCsvExportData(payload);
+    setCsvCopied(false);
+    setShowCsvExportModal(true);
+
+    const isIos =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+    if (isIos) {
+      await handleShareCsvFile(payload);
+    } else {
+      triggerBrowserCsvDownload(payload);
+    }
   };
 
   // Distinct logged dates for filter bar
@@ -1374,6 +1505,104 @@ function GymTrackerContent() {
                 className="w-full py-2.5 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors cursor-pointer"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* iPhone & Desktop CSV Export Modal (Save to iPhone Files / Copy CSV / Direct Download) */}
+        {showCsvExportModal && csvExportData && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                    Export Workouts CSV (iPhone & Desktop)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+                    {csvExportData.filename} · {csvExportData.rowCount}{' '}
+                    {csvExportData.rowCount === 1 ? 'set' : 'sets'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCsvExportModal(false)}
+                  className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {/* Primary iPhone Action: Save to iPhone Files via iOS Share Sheet */}
+                <button
+                  type="button"
+                  onClick={() => handleShareCsvFile(csvExportData)}
+                  className="w-full py-3 px-4 text-xs font-semibold bg-amber-500 text-slate-950 rounded-xl hover:bg-amber-400 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  Save to iPhone Files / Share CSV Sheet
+                </button>
+
+                {/* Secondary Action: One-Tap Copy CSV for Apple Numbers / Excel / Notes */}
+                <button
+                  type="button"
+                  onClick={() => handleCopyCsvText(csvExportData)}
+                  className={`w-full py-2.5 px-4 text-xs font-semibold rounded-xl border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    csvCopied
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-amber-500/50'
+                  }`}
+                >
+                  {csvCopied ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-500" />
+                      Copied CSV! Paste into Numbers, Excel, Sheets, or Notes
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-amber-500" />
+                      Copy CSV to Clipboard
+                    </>
+                  )}
+                </button>
+
+                {/* Standard Browser File Download */}
+                <button
+                  type="button"
+                  onClick={() => triggerBrowserCsvDownload(csvExportData)}
+                  className="w-full py-2.5 px-4 text-xs font-semibold bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-amber-500/50 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-amber-500" />
+                  Direct Browser Download (.csv)
+                </button>
+              </div>
+
+              {/* CSV Text Preview */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    CSV Data Preview
+                  </label>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    On iPhone: tap &ldquo;Save to iPhone Files&rdquo; then choose &ldquo;Save to Files&rdquo;
+                  </span>
+                </div>
+                <textarea
+                  readOnly
+                  value={csvExportData.content}
+                  rows={5}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full p-3 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCsvExportModal(false)}
+                className="w-full py-2.5 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                Close
               </button>
             </div>
           </div>
