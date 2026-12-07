@@ -1,24 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
-import {
-  collection,
-  doc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  onSnapshot,
-  query,
-  where,
-  limit,
-  serverTimestamp,
-  Timestamp,
-} from 'firebase/firestore';
-import {
   Dumbbell,
   Plus,
   Trash2,
@@ -27,8 +8,6 @@ import {
   Download,
   Calendar,
   Search,
-  LogOut,
-  LogIn,
   Sun,
   Moon,
   Check,
@@ -37,13 +16,6 @@ import {
   Sparkles,
   Smartphone,
 } from 'lucide-react';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-} from './firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './usePWAInstall';
 
@@ -61,7 +33,6 @@ export type WeightUnit = 'kg' | 'lbs';
 
 export interface WorkoutEntry {
   id: string;
-  userId: string;
   exercise: string;
   category: MuscleCategory;
   reps: number;
@@ -70,8 +41,8 @@ export interface WorkoutEntry {
   setNumber: number;
   date: string; // YYYY-MM-DD
   notes: string;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export const CATEGORIES: MuscleCategory[] = [
@@ -226,18 +197,62 @@ type ActiveSection =
   | 'summary'
   | 'settings';
 
-function GymTrackerContent() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+const WORKOUTS_STORAGE_KEY = 'ironledger_workouts_v1';
 
-  const [darkMode, setDarkMode] = useState<boolean>(true);
+function loadStoredWorkouts(): WorkoutEntry[] {
+  try {
+    const raw = localStorage.getItem(WORKOUTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item === 'object')
+      .map((d) => ({
+        id: String(d.id || generateSafeId()),
+        exercise: String(d.exercise ?? ''),
+        category: CATEGORIES.includes(d.category)
+          ? (d.category as MuscleCategory)
+          : 'Full Body',
+        reps: Math.max(1, Number(d.reps ?? 1)),
+        weight: Math.max(0, Number(d.weight ?? 0)),
+        unit: d.unit === 'lbs' ? 'lbs' : 'kg',
+        setNumber: Math.max(1, Number(d.setNumber ?? 1)),
+        date:
+          typeof d.date === 'string' && DATE_REGEX.test(d.date)
+            ? d.date
+            : getTodayIsoDate(),
+        notes: String(d.notes ?? ''),
+        createdAt: typeof d.createdAt === 'string' ? d.createdAt : null,
+        updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredWorkouts(entries: WorkoutEntry[]): void {
+  try {
+    localStorage.setItem(WORKOUTS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function GymTrackerContent() {
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('ironledger_dark_mode');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [activeSection, setActiveSection] = useState<ActiveSection>('log');
 
-  // Workouts from Firestore (when authenticated) or local session preview (when unauthenticated)
-  const [workouts, setWorkouts] = useState<WorkoutEntry[]>([]);
-  const [loadingWorkouts, setLoadingWorkouts] = useState<boolean>(false);
-  const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
+  // Offline-first workouts persisted in localStorage
+  const [workouts, setWorkouts] = useState<WorkoutEntry[]>(() =>
+    loadStoredWorkouts()
+  );
 
   // Default weight unit preference persisted in localStorage
   const [defaultUnit, setDefaultUnit] = useState<WeightUnit>(() => {
@@ -319,12 +334,7 @@ function GymTrackerContent() {
   const [dateFilter, setDateFilter] = useState<string>('ALL');
   const [sortOrder, setSortOrder] = useState<'date-desc' | 'weight-desc' | 'volume-desc'>('date-desc');
 
-  // Re-throw fatal Firestore error inside render so ErrorBoundary catches it
-  if (fatalFirestoreError) {
-    throw fatalFirestoreError;
-  }
-
-  // Sync dark mode class on <html>
+  // Sync dark mode class on <html> and persist offline
   useEffect(() => {
     const root = document.documentElement;
     if (darkMode) {
@@ -332,7 +342,28 @@ function GymTrackerContent() {
     } else {
       root.classList.remove('dark');
     }
+    try {
+      localStorage.setItem('ironledger_dark_mode', String(darkMode));
+    } catch {
+      // Ignore storage errors
+    }
   }, [darkMode]);
+
+  // Persist workouts to localStorage on every update
+  useEffect(() => {
+    saveStoredWorkouts(workouts);
+  }, [workouts]);
+
+  // Sync workouts across multiple open tabs
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === WORKOUTS_STORAGE_KEY) {
+        setWorkouts(loadStoredWorkouts());
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   // Sync custom appName with document.title and iPhone apple-mobile-web-app-title meta tag
   useEffect(() => {
@@ -344,71 +375,6 @@ function GymTrackerContent() {
       appleTitleMeta.setAttribute('content', appName);
     }
   }, [appName]);
-
-  // Auth listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
-
-  // Firestore live listener scoped to authenticated user and bounded with limit(200)
-  useEffect(() => {
-    if (!authReady) return;
-    const uid = user?.uid;
-    if (!uid) {
-      setWorkouts([]);
-      setLoadingWorkouts(false);
-      return;
-    }
-
-    setLoadingWorkouts(true);
-    const path = 'workouts';
-    const q = query(
-      collection(db, path),
-      where('userId', '==', uid),
-      limit(200)
-    );
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const items: WorkoutEntry[] = snapshot.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            userId: String(d.userId ?? ''),
-            exercise: String(d.exercise ?? ''),
-            category: (d.category as MuscleCategory) ?? 'Full Body',
-            reps: Number(d.reps ?? 1),
-            weight: Number(d.weight ?? 0),
-            unit: (d.unit as WeightUnit) ?? 'kg',
-            setNumber: Number(d.setNumber ?? 1),
-            date: String(d.date ?? getTodayIsoDate()),
-            notes: String(d.notes ?? ''),
-            createdAt: d.createdAt ?? null,
-            updatedAt: d.updatedAt ?? null,
-          };
-        });
-        setWorkouts(items);
-        setLoadingWorkouts(false);
-      },
-      (error) => {
-        setLoadingWorkouts(false);
-        try {
-          handleFirestoreError(error, OperationType.LIST, path);
-        } catch (wrappedErr) {
-          setFatalFirestoreError(
-            wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-          );
-        }
-      }
-    );
-
-    return unsubscribe;
-  }, [authReady, user?.uid]);
 
   // Auto-compute next set number when exercise or date changes (only when not editing an existing set in the form)
   useEffect(() => {
@@ -446,26 +412,6 @@ function GymTrackerContent() {
       localStorage.setItem('ironledger_headline', cleaned);
     } catch {
       // ignore storage errors
-    }
-  };
-
-  const handleSignIn = async () => {
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Unable to sign in with Google.'
-      );
-    }
-  };
-
-  const handleSignOut = async () => {
-    setAuthError(null);
-    try {
-      await signOut(auth);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
     }
   };
 
@@ -507,17 +453,9 @@ function GymTrackerContent() {
     return null;
   };
 
-  const handleLogSet = async (e: React.FormEvent) => {
+  const handleLogSet = (e: React.FormEvent) => {
     e.preventDefault();
     setFormFeedback(null);
-
-    if (!user) {
-      setFormFeedback({
-        type: 'error',
-        message: 'Please sign in with Google first to save your workout sets.',
-      });
-      return;
-    }
 
     const parsedReps = Math.round(Number(reps));
     const parsedWeight = Math.round(Number(weight) * 100) / 100;
@@ -541,40 +479,37 @@ function GymTrackerContent() {
       return;
     }
 
-    // If form is in Edit Mode, update the existing document in Firestore
+    const nowIso = new Date().toISOString();
+
+    // If form is in Edit Mode, update the existing workout entry locally
     if (formEditingId) {
       setSubmitting(true);
-      const docPath = `workouts/${formEditingId}`;
-      try {
-        await updateDoc(doc(db, 'workouts', formEditingId), {
-          exercise: cleanExercise,
-          category,
-          reps: parsedReps,
-          weight: parsedWeight,
-          unit,
-          setNumber: parsedSetNum,
-          date,
-          notes: cleanNotes,
-          updatedAt: serverTimestamp(),
-        });
-        setFormFeedback({
-          type: 'success',
-          message: `Updated ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date})`,
-        });
-        setFormEditingId(null);
-        setEditingId(null);
-        setNotes('');
-      } catch (error) {
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, docPath);
-        } catch (wrappedErr) {
-          setFatalFirestoreError(
-            wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-          );
-        }
-      } finally {
-        setSubmitting(false);
-      }
+      setWorkouts((prev) =>
+        prev.map((item) =>
+          item.id === formEditingId
+            ? {
+                ...item,
+                exercise: cleanExercise,
+                category,
+                reps: parsedReps,
+                weight: parsedWeight,
+                unit,
+                setNumber: parsedSetNum,
+                date,
+                notes: cleanNotes,
+                updatedAt: nowIso,
+              }
+            : item
+        )
+      );
+      setFormFeedback({
+        type: 'success',
+        message: `Updated ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date})`,
+      });
+      setFormEditingId(null);
+      setEditingId(null);
+      setNotes('');
+      setSubmitting(false);
       return;
     }
 
@@ -585,41 +520,29 @@ function GymTrackerContent() {
     }
 
     setSubmitting(true);
-    const docPath = `workouts/${newId}`;
-    try {
-      await setDoc(doc(db, 'workouts', newId), {
-        userId: user.uid,
-        exercise: cleanExercise,
-        category,
-        reps: parsedReps,
-        weight: parsedWeight,
-        unit,
-        setNumber: parsedSetNum,
-        date,
-        notes: cleanNotes,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      setFormFeedback({
-        type: 'success',
-        message: `Logged ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date})`,
-      });
-      setNotes('');
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, docPath);
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    const newEntry: WorkoutEntry = {
+      id: newId,
+      exercise: cleanExercise,
+      category,
+      reps: parsedReps,
+      weight: parsedWeight,
+      unit,
+      setNumber: parsedSetNum,
+      date,
+      notes: cleanNotes,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setWorkouts((prev) => [newEntry, ...prev]);
+    setFormFeedback({
+      type: 'success',
+      message: `Saved ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date})`,
+    });
+    setNotes('');
+    setSubmitting(false);
   };
 
-  const handleDuplicateSet = async (entry: WorkoutEntry) => {
-    if (!user) return;
+  const handleDuplicateSet = (entry: WorkoutEntry) => {
     const matchingSets = workouts.filter(
       (w) =>
         w.date === entry.date &&
@@ -630,34 +553,25 @@ function GymTrackerContent() {
       matchingSets.reduce((max, item) => Math.max(max, item.setNumber), 0) + 1
     );
     const newId = generateSafeId();
-    const docPath = `workouts/${newId}`;
-    try {
-      await setDoc(doc(db, 'workouts', newId), {
-        userId: user.uid,
-        exercise: entry.exercise.slice(0, EXERCISE_MAX_LEN),
-        category: entry.category,
-        reps: entry.reps,
-        weight: entry.weight,
-        unit: entry.unit,
-        setNumber: nextSet,
-        date: entry.date,
-        notes: entry.notes.slice(0, NOTES_MAX_LEN),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      setFormFeedback({
-        type: 'success',
-        message: `Added Set #${nextSet} for ${entry.exercise} (${entry.reps} × ${entry.weight} ${entry.unit})`,
-      });
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, docPath);
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
-    }
+    const nowIso = new Date().toISOString();
+    const duplicatedEntry: WorkoutEntry = {
+      id: newId,
+      exercise: entry.exercise.slice(0, EXERCISE_MAX_LEN),
+      category: entry.category,
+      reps: entry.reps,
+      weight: entry.weight,
+      unit: entry.unit,
+      setNumber: nextSet,
+      date: entry.date,
+      notes: entry.notes.slice(0, NOTES_MAX_LEN),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setWorkouts((prev) => [duplicatedEntry, ...prev]);
+    setFormFeedback({
+      type: 'success',
+      message: `Added Set #${nextSet} for ${entry.exercise} (${entry.reps} × ${entry.weight} ${entry.unit})`,
+    });
   };
 
   // Start inline editing right inside any table row
@@ -695,8 +609,7 @@ function GymTrackerContent() {
     setNotes('');
   };
 
-  const handleSaveEdit = async (entryId: string) => {
-    if (!user) return;
+  const handleSaveEdit = (entryId: string) => {
     const parsedReps = Math.round(Number(editReps));
     const parsedWeight = Math.round(Number(editWeight) * 100) / 100;
     const parsedSetNum = Math.round(Number(editSetNumber));
@@ -719,44 +632,40 @@ function GymTrackerContent() {
       return;
     }
 
-    const docPath = `workouts/${entryId}`;
-    try {
-      await updateDoc(doc(db, 'workouts', entryId), {
-        exercise: cleanExercise,
-        category: editCategory,
-        reps: parsedReps,
-        weight: parsedWeight,
-        unit: editUnit,
-        setNumber: parsedSetNum,
-        date: editDate,
-        notes: cleanNotes,
-        updatedAt: serverTimestamp(),
-      });
-      setEditingId(null);
-      if (formEditingId === entryId) {
-        setFormEditingId(null);
-      }
-      setFormFeedback({
-        type: 'success',
-        message: `Updated ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${editUnit} (${editDate}).`,
-      });
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.UPDATE, docPath);
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
+    const nowIso = new Date().toISOString();
+    setWorkouts((prev) =>
+      prev.map((item) =>
+        item.id === entryId
+          ? {
+              ...item,
+              exercise: cleanExercise,
+              category: editCategory,
+              reps: parsedReps,
+              weight: parsedWeight,
+              unit: editUnit,
+              setNumber: parsedSetNum,
+              date: editDate,
+              notes: cleanNotes,
+              updatedAt: nowIso,
+            }
+          : item
+      )
+    );
+    setEditingId(null);
+    if (formEditingId === entryId) {
+      setFormEditingId(null);
     }
+    setFormFeedback({
+      type: 'success',
+      message: `Updated ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${editUnit} (${editDate}).`,
+    });
   };
 
   // Batch update all sets from one training date to a new date
-  const handleReassignSessionDate = async (
+  const handleReassignSessionDate = (
     oldDate: string,
     entries: WorkoutEntry[]
   ) => {
-    if (!user) return;
     if (
       newSessionDateTarget.length !== 10 ||
       !DATE_REGEX.test(newSessionDateTarget)
@@ -773,80 +682,50 @@ function GymTrackerContent() {
     }
 
     setSubmitting(true);
-    try {
-      for (const item of entries) {
-        await updateDoc(doc(db, 'workouts', item.id), {
-          date: newSessionDateTarget,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      setReassigningSessionDate(null);
-      setFormFeedback({
-        type: 'success',
-        message: `Moved ${entries.length} workout ${
-          entries.length === 1 ? 'set' : 'sets'
-        } from ${oldDate} to ${newSessionDateTarget}.`,
-      });
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.UPDATE, 'workouts');
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    const targetIds = new Set(entries.map((e) => e.id));
+    const nowIso = new Date().toISOString();
+    setWorkouts((prev) =>
+      prev.map((item) =>
+        targetIds.has(item.id)
+          ? {
+              ...item,
+              date: newSessionDateTarget,
+              updatedAt: nowIso,
+            }
+          : item
+      )
+    );
+    setReassigningSessionDate(null);
+    setFormFeedback({
+      type: 'success',
+      message: `Moved ${entries.length} workout ${
+        entries.length === 1 ? 'set' : 'sets'
+      } from ${oldDate} to ${newSessionDateTarget}.`,
+    });
+    setSubmitting(false);
   };
 
-  const handleDeleteSet = async (entryId: string, exerciseName: string) => {
-    if (!user) return;
-    const docPath = `workouts/${entryId}`;
-    try {
-      await deleteDoc(doc(db, 'workouts', entryId));
-      if (editingId === entryId) setEditingId(null);
-      if (formEditingId === entryId) setFormEditingId(null);
-      setFormFeedback({
-        type: 'success',
-        message: `Removed ${exerciseName} set from log.`,
-      });
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.DELETE, docPath);
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
-    }
+  const handleDeleteSet = (entryId: string, exerciseName: string) => {
+    setWorkouts((prev) => prev.filter((item) => item.id !== entryId));
+    if (editingId === entryId) setEditingId(null);
+    if (formEditingId === entryId) setFormEditingId(null);
+    setFormFeedback({
+      type: 'success',
+      message: `Removed ${exerciseName} set from log.`,
+    });
   };
 
-  // Explicit user-triggered sample seeding (<= 6 docs, never auto-run on mount)
-  const handleSeedSampleWeek = async () => {
-    if (!user) {
-      setFormFeedback({
-        type: 'error',
-        message: 'Sign in with Google first to load sample training sessions.',
-      });
-      return;
-    }
+  // Explicit user-triggered sample seeding (works 100% offline)
+  const handleSeedSampleWeek = () => {
     setSubmitting(true);
     const today = getTodayIsoDate();
     const yesterday = getOffsetIsoDate(-1);
     const threeDaysAgo = getOffsetIsoDate(-3);
+    const nowIso = new Date().toISOString();
 
-    const sampleSets: Array<{
-      exercise: string;
-      category: MuscleCategory;
-      reps: number;
-      weight: number;
-      unit: WeightUnit;
-      setNumber: number;
-      date: string;
-      notes: string;
-    }> = [
+    const sampleSets: WorkoutEntry[] = [
       {
+        id: generateSafeId(),
         exercise: 'Barbell Bench Press',
         category: 'Chest',
         reps: 8,
@@ -855,8 +734,11 @@ function GymTrackerContent() {
         setNumber: 1,
         date: today,
         notes: 'RPE 8, clean pause at bottom',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
       {
+        id: generateSafeId(),
         exercise: 'Barbell Bench Press',
         category: 'Chest',
         reps: 8,
@@ -865,8 +747,11 @@ function GymTrackerContent() {
         setNumber: 2,
         date: today,
         notes: 'RPE 8.5, top working set',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
       {
+        id: generateSafeId(),
         exercise: 'Pendlay Barbell Row',
         category: 'Back',
         reps: 10,
@@ -875,8 +760,11 @@ function GymTrackerContent() {
         setNumber: 1,
         date: today,
         notes: 'Strict torso control',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
       {
+        id: generateSafeId(),
         exercise: 'Back Squat',
         category: 'Legs',
         reps: 5,
@@ -885,8 +773,11 @@ function GymTrackerContent() {
         setNumber: 1,
         date: yesterday,
         notes: 'Below parallel, strong drive',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
       {
+        id: generateSafeId(),
         exercise: 'Romanian Deadlift',
         category: 'Legs',
         reps: 10,
@@ -895,8 +786,11 @@ function GymTrackerContent() {
         setNumber: 1,
         date: yesterday,
         notes: '3-second eccentric tempo',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
       {
+        id: generateSafeId(),
         exercise: 'Conventional Deadlift',
         category: 'Back',
         reps: 5,
@@ -905,34 +799,18 @@ function GymTrackerContent() {
         setNumber: 1,
         date: threeDaysAgo,
         notes: 'Overhand hook grip',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       },
     ];
 
-    try {
-      for (const item of sampleSets) {
-        const id = generateSafeId();
-        await setDoc(doc(db, 'workouts', id), {
-          userId: user.uid,
-          ...item,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      setFormFeedback({
-        type: 'success',
-        message: 'Loaded 6 sample workout sets across your recent training dates.',
-      });
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, 'workouts');
-      } catch (wrappedErr) {
-        setFatalFirestoreError(
-          wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr))
-        );
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    setWorkouts((prev) => [...sampleSets, ...prev]);
+    setFormFeedback({
+      type: 'success',
+      message: 'Loaded 6 sample workout sets across your recent training dates.',
+    });
+    setSettingsFeedback('Loaded 6 sample workout sets.');
+    setSubmitting(false);
   };
 
   // Export CSV
@@ -1295,7 +1173,7 @@ function GymTrackerContent() {
               {/* Barbell App Icon Preview */}
               <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
                 <img
-                  src="/apple-touch-icon.png"
+                  src={`${import.meta.env.BASE_URL}apple-touch-icon.png`}
                   alt="Barbell App Icon"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 rounded-2xl border border-slate-700/40 shrink-0 shadow-md"
@@ -1370,95 +1248,42 @@ function GymTrackerContent() {
           </div>
         )}
 
-        {/* SECTION 0: DEDICATED SUMMARY TAB (Headline, Sign In, and Training Summary KPIs) */}
+        {/* SECTION 0: DEDICATED SUMMARY TAB (Headline and Training Summary KPIs) */}
         {activeSection === 'summary' && (
           <div className="space-y-8">
             {/* Headline Banner */}
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {appName}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{getTodayIsoDate()}</span>
-                {user && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate max-w-[240px]">{user.email}</span>
-                  </>
-                )}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {appName}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{getTodayIsoDate()}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Offline-Ready On-Device Storage</span>
+                </div>
+
+                <h1
+                  className="text-2xl sm:text-3xl font-bold tracking-tight font-display text-slate-900 dark:text-white"
+                  style={{ textWrap: 'balance' }}
+                >
+                  {workspaceHeadline}
+                </h1>
               </div>
 
-              <h1
-                className="text-2xl sm:text-3xl font-bold tracking-tight font-display text-slate-900 dark:text-white"
-                style={{ textWrap: 'balance' }}
-              >
-                {workspaceHeadline}
-              </h1>
+              {workouts.length === 0 && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleSeedSampleWeek}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Load Sample Week</span>
+                </button>
+              )}
             </section>
-
-            {/* Sign In & Cloud Persistence Card */}
-            {authReady && (
-              <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                {user ? (
-                  <>
-                    <div className="space-y-1">
-                      <h2 className="text-base font-semibold font-display text-slate-900 dark:text-white">
-                        Signed in as {user.email}
-                      </h2>
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
-                        Your recorded workouts, repetitions, resistance weights, and training dates are synced to Cloud Firestore.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                      {workouts.length === 0 && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={handleSeedSampleWeek}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                          <span>Load Sample Week</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleSignOut}
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold bg-slate-900 dark:bg-slate-800 text-white dark:text-slate-100 border border-slate-800 dark:border-slate-700 rounded-lg hover:bg-slate-800 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="space-y-1">
-                      <h2 className="text-base font-semibold font-display text-slate-900 dark:text-white">
-                        Sign in to persist your training ledger
-                      </h2>
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
-                        Authenticate with your Google account to securely record and edit sets, reps, weights, and workout dates in your personal Cloud Firestore database.
-                      </p>
-                      {authError && (
-                        <p className="text-xs text-red-600 dark:text-red-400 pt-1">
-                          {authError}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleSignIn}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <LogIn className="w-4 h-4" />
-                      <span>Sign In with Google</span>
-                    </button>
-                  </>
-                )}
-              </section>
-            )}
 
             {/* 4-Column Full-Width KPI Summary Strip */}
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2047,17 +1872,8 @@ function GymTrackerContent() {
                 ))}
               </div>
 
-              {/* State Completeness: Loading, Empty, and Populated Data Table */}
-              {loadingWorkouts ? (
-                <div className="space-y-2 py-4">
-                  {[1, 2, 3, 4].map((n) => (
-                    <div
-                      key={n}
-                      className="h-12 bg-slate-100 dark:bg-slate-800/50 rounded-lg"
-                    />
-                  ))}
-                </div>
-              ) : filteredWorkouts.length === 0 ? (
+              {/* State Completeness: Empty and Populated Data Table */}
+              {filteredWorkouts.length === 0 ? (
                 <div className="py-12 text-center space-y-3 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-6">
                   <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                     No workout sets recorded for this filter
@@ -2065,7 +1881,7 @@ function GymTrackerContent() {
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                     Use the form on the left to record your first exercise, number of reps, weight, and date, or load a sample training week to explore analytics.
                   </p>
-                  {user && workouts.length === 0 && (
+                  {workouts.length === 0 && (
                     <button
                       type="button"
                       disabled={submitting}
@@ -3143,7 +2959,7 @@ function GymTrackerContent() {
 
                 <div className="flex items-center gap-4">
                   <img
-                    src="/apple-touch-icon.png"
+                    src={`${import.meta.env.BASE_URL}apple-touch-icon.png`}
                     alt="Barbell App Icon"
                     referrerPolicy="no-referrer"
                     className="w-16 h-16 rounded-2xl border border-slate-700/40 shrink-0 shadow-md"
@@ -3189,48 +3005,27 @@ function GymTrackerContent() {
                 )}
               </div>
 
-              {/* Card 4: Account & Data Management */}
+              {/* Card 4: Offline Storage & Data Management */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
                 <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
                   <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
-                    Account & Data Management
+                    Offline Storage & Data Management
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Manage your Google cloud sync session, export training logs to CSV, or reset recorded workouts.
+                    All workouts are saved automatically on your device for instant offline access—no sign-in required.
                   </p>
                 </div>
 
-                {/* Account Sync Row */}
+                {/* Offline Status Row */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="text-xs font-semibold text-slate-900 dark:text-white">
-                      {user ? 'Google Cloud Sync Active' : 'Local Session Mode'}
+                      100% Offline-Ready Local Storage Active
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {user
-                        ? `Signed in as ${user.email}`
-                        : 'Sign in with Google to persist workouts across devices.'}
+                      {workouts.length} {workouts.length === 1 ? 'workout set' : 'workout sets'} stored locally on this device.
                     </div>
                   </div>
-                  {user ? (
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign Out</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleSignIn}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors shrink-0 cursor-pointer"
-                    >
-                      <LogIn className="w-3.5 h-3.5" />
-                      <span>Sign In with Google</span>
-                    </button>
-                  )}
                 </div>
 
                 {/* Export & Sample Data Actions */}
@@ -3278,36 +3073,12 @@ function GymTrackerContent() {
                       <button
                         type="button"
                         disabled={submitting}
-                        onClick={async () => {
-                          setSubmitting(true);
-                          try {
-                            if (user) {
-                              for (const item of workouts) {
-                                const path = `workouts/${item.id}`;
-                                try {
-                                  await deleteDoc(doc(db, 'workouts', item.id));
-                                } catch (err) {
-                                  handleFirestoreError(
-                                    err,
-                                    OperationType.DELETE,
-                                    path
-                                  );
-                                }
-                              }
-                            } else {
-                              setWorkouts([]);
-                            }
-                            setConfirmClearAll(false);
-                            setSettingsFeedback(
-                              'All recorded workout sets cleared.'
-                            );
-                          } catch (err) {
-                            setFatalFirestoreError(
-                              err instanceof Error ? err : new Error(String(err))
-                            );
-                          } finally {
-                            setSubmitting(false);
-                          }
+                        onClick={() => {
+                          setWorkouts([]);
+                          setConfirmClearAll(false);
+                          setSettingsFeedback(
+                            'All recorded workout sets cleared.'
+                          );
                         }}
                         className="px-3 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-lg hover:bg-red-500 transition-colors cursor-pointer"
                       >
