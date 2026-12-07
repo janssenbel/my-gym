@@ -1232,6 +1232,193 @@ function GymTrackerContent() {
     };
   }, [workouts]);
 
+  // Workout Days by Week and by Month for Summary Tab
+  const workoutDaysStats = useMemo(() => {
+    const trainedDatesSet = new Set<string>();
+    workouts.forEach((w) => trainedDatesSet.add(w.date));
+
+    // Helper to format YYYY-MM-DD from a local Date object
+    const toIso = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
+    const now = new Date();
+    const todayLocal = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      12,
+      0,
+      0
+    );
+
+    // Compute Monday of the current week (ISO week Mon-Sun)
+    const dayOfWeek = todayLocal.getDay(); // 0 (Sun) - 6 (Sat)
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const currentWeekMonday = new Date(todayLocal);
+    currentWeekMonday.setDate(todayLocal.getDate() + diffToMonday);
+
+    // Build last 6 weeks (This Week + previous 5 weeks)
+    const weeklyBreakdown: Array<{
+      weekKey: string;
+      label: string;
+      rangeLabel: string;
+      workoutDaysCount: number;
+      dayStatuses: Array<{
+        iso: string;
+        dayShort: string;
+        trained: boolean;
+      }>;
+    }> = [];
+
+    for (let w = 0; w < 6; w++) {
+      const monday = new Date(currentWeekMonday);
+      monday.setDate(currentWeekMonday.getDate() - w * 7);
+      const sunday = new Date(monday);
+      sunday.setDate(monday.getDate() + 6);
+
+      const dayStatuses: Array<{
+        iso: string;
+        dayShort: string;
+        trained: boolean;
+      }> = [];
+      let count = 0;
+
+      for (let d = 0; d < 7; d++) {
+        const cur = new Date(monday);
+        cur.setDate(monday.getDate() + d);
+        const iso = toIso(cur);
+        const trained = trainedDatesSet.has(iso);
+        if (trained) count += 1;
+        dayStatuses.push({
+          iso,
+          dayShort: cur.toLocaleDateString('en-US', { weekday: 'short' }),
+          trained,
+        });
+      }
+
+      const startFmt = monday.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+      const endFmt = sunday.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+
+      const label =
+        w === 0
+          ? 'This Week'
+          : w === 1
+          ? 'Last Week'
+          : `${w} Weeks Ago`;
+
+      weeklyBreakdown.push({
+        weekKey: toIso(monday),
+        label,
+        rangeLabel: `${startFmt} – ${endFmt}`,
+        workoutDaysCount: count,
+        dayStatuses,
+      });
+    }
+
+    // Also compute rolling last 7 days count
+    let rolling7DaysCount = 0;
+    for (let i = -6; i <= 0; i++) {
+      if (trainedDatesSet.has(getOffsetIsoDate(i))) {
+        rolling7DaysCount += 1;
+      }
+    }
+
+    // Build Monthly breakdown (last 6 calendar months + any older months with logged workouts)
+    const monthKeysSet = new Set<string>();
+    for (let m = 0; m < 6; m++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - m, 1, 12, 0, 0);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}`;
+      monthKeysSet.add(ym);
+    }
+    trainedDatesSet.forEach((iso) => {
+      if (iso.length >= 7) {
+        monthKeysSet.add(iso.slice(0, 7));
+      }
+    });
+
+    const sortedMonths = Array.from(monthKeysSet).sort((a, b) =>
+      b.localeCompare(a)
+    );
+
+    const currentYearMonth = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}`;
+    const prevMonthDate = new Date(
+      now.getFullYear(),
+      now.getMonth() - 1,
+      1,
+      12,
+      0,
+      0
+    );
+    const lastYearMonth = `${prevMonthDate.getFullYear()}-${String(
+      prevMonthDate.getMonth() + 1
+    ).padStart(2, '0')}`;
+
+    const monthlyBreakdown = sortedMonths.map((ym) => {
+      const [yearStr, monthStr] = ym.split('-');
+      const yearNum = Number(yearStr);
+      const monthNum = Number(monthStr);
+      const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+      const monthDate = new Date(yearNum, monthNum - 1, 1, 12, 0, 0);
+      const monthLabel = monthDate.toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+      });
+
+      let workoutDaysCount = 0;
+      trainedDatesSet.forEach((iso) => {
+        if (iso.startsWith(`${ym}-`)) {
+          workoutDaysCount += 1;
+        }
+      });
+
+      return {
+        monthKey: ym,
+        monthLabel,
+        isCurrentMonth: ym === currentYearMonth,
+        isLastMonth: ym === lastYearMonth,
+        workoutDaysCount,
+        daysInMonth,
+        pct: Math.round((workoutDaysCount / daysInMonth) * 100),
+      };
+    });
+
+    const thisWeekStats = weeklyBreakdown[0];
+    const lastWeekStats = weeklyBreakdown[1];
+    const thisMonthStats =
+      monthlyBreakdown.find((m) => m.isCurrentMonth) || monthlyBreakdown[0];
+    const lastMonthStats = monthlyBreakdown.find((m) => m.isLastMonth);
+
+    return {
+      thisWeekDays: thisWeekStats ? thisWeekStats.workoutDaysCount : 0,
+      thisWeekRange: thisWeekStats ? thisWeekStats.rangeLabel : '',
+      lastWeekDays: lastWeekStats ? lastWeekStats.workoutDaysCount : 0,
+      lastWeekRange: lastWeekStats ? lastWeekStats.rangeLabel : '',
+      rolling7DaysCount,
+      thisMonthDays: thisMonthStats ? thisMonthStats.workoutDaysCount : 0,
+      thisMonthLabel: thisMonthStats ? thisMonthStats.monthLabel : '',
+      thisMonthTotalDays: thisMonthStats ? thisMonthStats.daysInMonth : 30,
+      lastMonthDays: lastMonthStats ? lastMonthStats.workoutDaysCount : 0,
+      lastMonthLabel: lastMonthStats ? lastMonthStats.monthLabel : 'Last Month',
+      weeklyBreakdown,
+      monthlyBreakdown,
+    };
+  }, [workouts]);
+
   // Filtered and sorted workouts
   const filteredWorkouts = useMemo(() => {
     return workouts
@@ -1740,54 +1927,211 @@ function GymTrackerContent() {
               )}
             </section>
 
-            {/* 4-Column Full-Width KPI Summary Strip */}
+            {/* Workout Days by Week & by Month Summary Strip */}
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Logged Sets
+                  Workout Days This Week
                 </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {metrics.totalSets.toLocaleString()}
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                    {workoutDaysStats.thisWeekDays}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    / 7 days
+                  </span>
                 </div>
                 <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Across {metrics.trainingDaysCount} training{' '}
-                  {metrics.trainingDaysCount === 1 ? 'date' : 'dates'}
+                  {workoutDaysStats.thisWeekRange} (Mon–Sun)
                 </div>
               </div>
 
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Total Repetitions
+                  Workout Days Last Week
                 </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {metrics.totalReps.toLocaleString()}
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                    {workoutDaysStats.lastWeekDays}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    / 7 days
+                  </span>
                 </div>
                 <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Cumulative reps completed
+                  {workoutDaysStats.lastWeekRange}
                 </div>
               </div>
 
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Total Volume Lifted
+                  Workout Days This Month
                 </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
-                  {metrics.totalVolume.toLocaleString()}
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                    {workoutDaysStats.thisMonthDays}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    / {workoutDaysStats.thisMonthTotalDays} days
+                  </span>
                 </div>
                 <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Sum of (reps × weight)
+                  {workoutDaysStats.thisMonthLabel}
                 </div>
               </div>
 
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Tracked Exercises
+                  Workout Days (Last 30 Days)
                 </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {metrics.personalRecords.length}
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                    {calendar30Days.activeDaysCount}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    / 30 days
+                  </span>
                 </div>
                 <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Distinct movements with PR data
+                  {workoutDaysStats.lastMonthLabel}: {workoutDaysStats.lastMonthDays}{' '}
+                  {workoutDaysStats.lastMonthDays === 1 ? 'day' : 'days'}
+                </div>
+              </div>
+            </section>
+
+            {/* Detailed Breakdown: Workout Days by Week & Workout Days by Month */}
+            <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* By Week Breakdown Card */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                      Workout Days by Week
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Number of days you worked out each week (Mon–Sun)
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums px-2.5 py-1 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
+                    Last 7d: {workoutDaysStats.rolling7DaysCount}{' '}
+                    {workoutDaysStats.rolling7DaysCount === 1 ? 'day' : 'days'}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {workoutDaysStats.weeklyBreakdown.map((week, idx) => (
+                    <div
+                      key={week.weekKey}
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        idx === 0
+                          ? 'bg-amber-500/5 border-amber-500/30'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">
+                            {week.label}
+                          </span>
+                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            ({week.rangeLabel})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-2">
+                          {week.dayStatuses.map((ds) => (
+                            <button
+                              key={ds.iso}
+                              type="button"
+                              onClick={() => setSelectedCalendarDate(ds.iso)}
+                              title={`${ds.dayShort} (${ds.iso}): ${
+                                ds.trained ? 'Worked Out' : 'Rest Day'
+                              }`}
+                              className={`px-1.5 py-1 rounded-md text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
+                                ds.trained
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {ds.dayShort.slice(0, 2)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex sm:flex-col items-baseline sm:items-end justify-between shrink-0">
+                        <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {week.workoutDaysCount}{' '}
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            / 7 {week.workoutDaysCount === 1 ? 'day' : 'days'}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                          {Math.round((week.workoutDaysCount / 7) * 100)}% of week
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* By Month Breakdown Card */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                      Workout Days by Month
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Number of days you worked out each calendar month
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
+                    All-Time: {metrics.trainingDaysCount}{' '}
+                    {metrics.trainingDaysCount === 1 ? 'day' : 'days'}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {workoutDaysStats.monthlyBreakdown.map((month) => (
+                    <div
+                      key={month.monthKey}
+                      className={`p-3.5 rounded-xl border space-y-2 ${
+                        month.isCurrentMonth
+                          ? 'bg-amber-500/5 border-amber-500/30'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">
+                            {month.monthLabel}
+                          </span>
+                          {month.isCurrentMonth && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-xs bg-amber-500 text-slate-950">
+                              Current Month
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {month.workoutDaysCount}{' '}
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            / {month.daysInMonth}{' '}
+                            {month.workoutDaysCount === 1 ? 'day' : 'days'} (
+                            {month.pct}%)
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-amber-500 rounded-full transition-all"
+                          style={{
+                            width: `${Math.min(100, month.pct)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </section>
