@@ -56,98 +56,205 @@ export const CATEGORIES: MuscleCategory[] = [
   'Cardio',
 ];
 
+export type SplitDay = 'ANTERIOR DAY' | 'POSTERIOR DAY';
+
 export interface ExercisePreset {
   name: string;
+  splitDay: SplitDay;
+  schedule: string;
+  targetMuscle: string;
   category: MuscleCategory;
   defaultWeightKg: number;
   defaultReps: number;
+  optional?: boolean;
   cues: string;
 }
 
 export const EXERCISE_PRESETS: ExercisePreset[] = [
+  // ANTERIOR DAY — Monday + Thursday (1-2 sets each · 6-8 reps, 10 max)
   {
-    name: 'Barbell Bench Press',
+    name: 'Flat press or pec fly',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Mid + lower chest',
     category: 'Chest',
     defaultWeightKg: 80,
     defaultReps: 8,
-    cues: 'Retract scapula, controlled touch to lower sternum, drive feet.',
+    cues: '1-2 sets · 6-8 reps (10 max) · Controlled eccentric with full chest stretch.',
   },
   {
-    name: 'Back Squat',
-    category: 'Legs',
-    defaultWeightKg: 100,
-    defaultReps: 5,
-    cues: 'Brace core 360°, knees track over toes, break parallel.',
+    name: 'Low-to-high fly or incline press',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Upper chest',
+    category: 'Chest',
+    defaultWeightKg: 60,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · 30° bench angle or upward cable path targeting clavicular pec.',
   },
   {
-    name: 'Conventional Deadlift',
-    category: 'Back',
-    defaultWeightKg: 130,
-    defaultReps: 5,
-    cues: 'Pull slack out of bar, lats tight, hinge hips smoothly.',
-  },
-  {
-    name: 'Overhead Barbell Press',
+    name: 'Shoulder press',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Front delts',
     category: 'Shoulders',
     defaultWeightKg: 50,
     defaultReps: 8,
-    cues: 'Squeeze glutes, press vertically, lock out over mid-foot.',
+    cues: '1-2 sets · 6-8 reps (10 max) · Press vertically in scapular plane without lower back arch.',
   },
   {
-    name: 'Pendlay Barbell Row',
+    name: 'Lateral raise',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Side delts',
+    category: 'Shoulders',
+    defaultWeightKg: 12,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Lead with elbows slightly forward, controlled pause at shoulder height.',
+  },
+  {
+    name: 'Leg extension',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Quads',
+    category: 'Legs',
+    defaultWeightKg: 70,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Align knee joint with machine pivot, full lockout squeeze.',
+  },
+  {
+    name: 'Cable crunch',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Abs',
+    category: 'Core',
+    defaultWeightKg: 45,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Flex spine segmentally bringing ribs toward pelvis.',
+  },
+  {
+    name: 'Overhead extension',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Triceps (long head)',
+    category: 'Arms',
+    defaultWeightKg: 30,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Keep elbows fixed overhead to maximize long head stretch.',
+  },
+  {
+    name: 'Pushdown, dips or JM press',
+    splitDay: 'ANTERIOR DAY',
+    schedule: 'Monday + Thursday',
+    targetMuscle: 'Triceps (medial/lateral heads)',
+    category: 'Arms',
+    defaultWeightKg: 40,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Lock elbows at sides and drive to full elbow extension.',
+  },
+
+  // POSTERIOR DAY — Tuesday + Friday (1-2 sets each · 6-8 reps, 10 max)
+  {
+    name: 'Lat pulldown',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Lats',
+    category: 'Back',
+    defaultWeightKg: 70,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Depress scapula and drive elbows down toward hips.',
+  },
+  {
+    name: 'Close grip row',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Lats',
     category: 'Back',
     defaultWeightKg: 75,
     defaultReps: 8,
-    cues: 'Torso parallel to floor, explosive pull to upper abdomen.',
+    cues: '1-2 sets · 6-8 reps (10 max) · Keep elbows tucked close to torso and pull to lower ribs.',
   },
   {
-    name: 'Romanian Deadlift',
-    category: 'Legs',
-    defaultWeightKg: 95,
-    defaultReps: 10,
-    cues: 'Soft knees, push hips straight back until hamstring stretch.',
-  },
-  {
-    name: 'Incline Dumbbell Press',
-    category: 'Chest',
-    defaultWeightKg: 32,
-    defaultReps: 10,
-    cues: '30-degree bench angle, 45-degree elbow tuck, full stretch.',
-  },
-  {
-    name: 'Weighted Pull-Up',
+    name: 'Kelso shrug or upper back row',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Traps + rhomboids',
     category: 'Back',
-    defaultWeightKg: 15,
-    defaultReps: 6,
-    cues: 'Dead hang start, drive elbows down toward hips, chin over bar.',
+    defaultWeightKg: 65,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Flare elbows ~45-60° and retract shoulder blades hard.',
   },
   {
-    name: 'Bulgarian Split Squat',
-    category: 'Legs',
-    defaultWeightKg: 24,
-    defaultReps: 10,
-    cues: 'Slight forward torso lean, controlled descent, front heel drive.',
-  },
-  {
-    name: 'EZ-Bar Preacher Curl',
-    category: 'Arms',
-    defaultWeightKg: 35,
-    defaultReps: 12,
-    cues: 'Triceps flush on pad, full elbow extension without bouncing.',
-  },
-  {
-    name: 'Cable Lateral Raise',
+    name: 'Rear delt fly',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Rear delts',
     category: 'Shoulders',
-    defaultWeightKg: 12,
-    defaultReps: 15,
-    cues: 'Lead with wrists slightly below elbows, pause at shoulder height.',
+    defaultWeightKg: 15,
+    defaultReps: 8,
+    optional: true,
+    cues: 'Optional · 1-2 sets · 6-8 reps (10 max) · Sweep arms wide without pinching traps.',
   },
   {
-    name: 'Hanging Leg Raise',
-    category: 'Core',
-    defaultWeightKg: 0,
-    defaultReps: 15,
-    cues: 'Posteriorly tilt pelvis at top, control negative swing.',
+    name: 'Bicep curl (cable / preacher / incline)',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Biceps',
+    category: 'Arms',
+    defaultWeightKg: 25,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Full elbow extension at bottom, supinate wrists at peak.',
+  },
+  {
+    name: 'Hammer or reverse curl',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Forearms',
+    category: 'Arms',
+    defaultWeightKg: 20,
+    defaultReps: 8,
+    optional: true,
+    cues: 'Optional · 1-2 sets · 6-8 reps (10 max) · Neutral or pronated grip targeting brachioradialis.',
+  },
+  {
+    name: 'Hamstring curl',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Hamstrings',
+    category: 'Legs',
+    defaultWeightKg: 60,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Keep hips pressed into pad through full knee flexion.',
+  },
+  {
+    name: 'RDL or hip thrust',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Glutes',
+    category: 'Legs',
+    defaultWeightKg: 100,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Hinge at hips with neutral spine and controlled stretch.',
+  },
+  {
+    name: 'Toe press',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Calves',
+    category: 'Legs',
+    defaultWeightKg: 110,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · 2-second pause in deep ankle dorsiflexion stretch at bottom.',
+  },
+  {
+    name: 'Back extension or stiff-leg deadlift',
+    splitDay: 'POSTERIOR DAY',
+    schedule: 'Tuesday + Friday',
+    targetMuscle: 'Erectors',
+    category: 'Back',
+    defaultWeightKg: 85,
+    defaultReps: 8,
+    cues: '1-2 sets · 6-8 reps (10 max) · Controlled posterior chain extension under load.',
   },
 ];
 
@@ -265,7 +372,7 @@ function GymTrackerContent() {
   });
 
   // Form state for logging a workout set
-  const [exercise, setExercise] = useState<string>('Barbell Bench Press');
+  const [exercise, setExercise] = useState<string>('Flat press or pec fly');
   const [category, setCategory] = useState<MuscleCategory>('Chest');
   const [reps, setReps] = useState<string>('8');
   const [weight, setWeight] = useState<string>('80');
@@ -273,6 +380,7 @@ function GymTrackerContent() {
   const [setNumber, setSetNumber] = useState<string>('1');
   const [date, setDate] = useState<string>(getTodayIsoDate());
   const [notes, setNotes] = useState<string>('');
+  const [quickSplitTab, setQuickSplitTab] = useState<SplitDay>('ANTERIOR DAY');
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -726,79 +834,79 @@ function GymTrackerContent() {
     const sampleSets: WorkoutEntry[] = [
       {
         id: generateSafeId(),
-        exercise: 'Barbell Bench Press',
+        exercise: 'Flat press or pec fly',
         category: 'Chest',
         reps: 8,
-        weight: 85,
+        weight: 80,
         unit: 'kg',
         setNumber: 1,
         date: today,
-        notes: 'RPE 8, clean pause at bottom',
+        notes: 'Anterior Day · Mid + lower chest',
         createdAt: nowIso,
         updatedAt: nowIso,
       },
       {
         id: generateSafeId(),
-        exercise: 'Barbell Bench Press',
+        exercise: 'Low-to-high fly or incline press',
         category: 'Chest',
         reps: 8,
-        weight: 87.5,
+        weight: 60,
         unit: 'kg',
-        setNumber: 2,
+        setNumber: 1,
         date: today,
-        notes: 'RPE 8.5, top working set',
+        notes: 'Anterior Day · Upper chest',
         createdAt: nowIso,
         updatedAt: nowIso,
       },
       {
         id: generateSafeId(),
-        exercise: 'Pendlay Barbell Row',
+        exercise: 'Shoulder press',
+        category: 'Shoulders',
+        reps: 8,
+        weight: 50,
+        unit: 'kg',
+        setNumber: 1,
+        date: today,
+        notes: 'Anterior Day · Front delts',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: generateSafeId(),
+        exercise: 'Lat pulldown',
         category: 'Back',
-        reps: 10,
+        reps: 8,
+        weight: 70,
+        unit: 'kg',
+        setNumber: 1,
+        date: yesterday,
+        notes: 'Posterior Day · Lats',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: generateSafeId(),
+        exercise: 'Close grip row',
+        category: 'Back',
+        reps: 8,
         weight: 75,
         unit: 'kg',
         setNumber: 1,
-        date: today,
-        notes: 'Strict torso control',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: generateSafeId(),
-        exercise: 'Back Squat',
-        category: 'Legs',
-        reps: 5,
-        weight: 115,
-        unit: 'kg',
-        setNumber: 1,
         date: yesterday,
-        notes: 'Below parallel, strong drive',
+        notes: 'Posterior Day · Lats',
         createdAt: nowIso,
         updatedAt: nowIso,
       },
       {
         id: generateSafeId(),
-        exercise: 'Romanian Deadlift',
+        exercise: 'RDL or hip thrust',
         category: 'Legs',
-        reps: 10,
-        weight: 95,
-        unit: 'kg',
-        setNumber: 1,
-        date: yesterday,
-        notes: '3-second eccentric tempo',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: generateSafeId(),
-        exercise: 'Conventional Deadlift',
-        category: 'Back',
-        reps: 5,
-        weight: 145,
+        reps: 8,
+        weight: 100,
         unit: 'kg',
         setNumber: 1,
         date: threeDaysAgo,
-        notes: 'Overhand hook grip',
+        notes: 'Posterior Day · Glutes',
         createdAt: nowIso,
         updatedAt: nowIso,
       },
@@ -1460,25 +1568,52 @@ function GymTrackerContent() {
                     ))}
                   </datalist>
 
-                  {/* Quick Exercise Selector Buttons */}
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {EXERCISE_PRESETS.slice(0, 6).map((preset) => (
-                      <button
-                        key={preset.name}
-                        type="button"
-                        onClick={() => {
-                          setExercise(preset.name);
-                          setCategory(preset.category);
-                        }}
-                        className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          exercise === preset.name
-                            ? 'bg-slate-900 dark:bg-slate-800 border-slate-900 dark:border-slate-700 text-white'
-                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        {preset.name}
-                      </button>
-                    ))}
+                  {/* Quick Anterior / Posterior Split Exercise Selector Buttons */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'ANTERIOR DAY', label: 'Anterior Day (Mon + Thu)' },
+                          { id: 'POSTERIOR DAY', label: 'Posterior Day (Tue + Fri)' },
+                        ] as const
+                      ).map((split) => (
+                        <button
+                          key={split.id}
+                          type="button"
+                          onClick={() => setQuickSplitTab(split.id)}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
+                            quickSplitTab === split.id
+                              ? 'bg-amber-500 border-amber-500 text-slate-950'
+                              : 'bg-slate-100 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {split.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {EXERCISE_PRESETS.filter(
+                        (p) => p.splitDay === quickSplitTab
+                      ).map((preset) => (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          onClick={() => {
+                            setExercise(preset.name);
+                            setCategory(preset.category);
+                            setReps(String(preset.defaultReps));
+                          }}
+                          className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            exercise === preset.name
+                              ? 'bg-slate-900 dark:bg-slate-800 border-slate-900 dark:border-slate-700 text-white'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {preset.name}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -2598,49 +2733,111 @@ function GymTrackerContent() {
           </section>
         )}
 
-        {/* SECTION 4: EXERCISE PRESET LIBRARY */}
+        {/* SECTION 4: EXERCISE PRESET LIBRARY (ANTERIOR DAY & POSTERIOR DAY SPLIT) */}
         {activeSection === 'library' && (
-          <section className="space-y-5">
-            <div>
-              <h2 className="text-lg font-bold font-display text-slate-900 dark:text-white">
-                Standard Compound & Isolation Presets
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Select any movement to pre-fill the workout logger with recommended starting load and reps.
-              </p>
+          <section className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold font-display text-slate-900 dark:text-white">
+                  Anterior & Posterior Split Workout Presets
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Select any movement from Anterior Day (Monday + Thursday) or Posterior Day (Tuesday + Friday) to load it into the Workout Logger.
+                </p>
+              </div>
+              <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                1-2 sets each · 6-8 reps, 10 max
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {EXERCISE_PRESETS.map((preset) => (
-                <div
-                  key={preset.name}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-1.5">
-                    <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <span>{preset.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        Default {preset.defaultReps} reps × {preset.defaultWeightKg} kg
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              {(
+                [
+                  {
+                    splitDay: 'ANTERIOR DAY' as SplitDay,
+                    schedule: 'Monday + Thursday',
+                  },
+                  {
+                    splitDay: 'POSTERIOR DAY' as SplitDay,
+                    schedule: 'Tuesday + Friday',
+                  },
+                ] as const
+              ).map((dayGroup) => {
+                const dayPresets = EXERCISE_PRESETS.filter(
+                  (p) => p.splitDay === dayGroup.splitDay
+                );
+                return (
+                  <div
+                    key={dayGroup.splitDay}
+                    className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+                  >
+                    {/* Split Day Header matching the reference split chart */}
+                    <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+                      <div>
+                        <h3 className="text-2xl font-extrabold tracking-tight font-display text-amber-600 dark:text-amber-400">
+                          {dayGroup.splitDay}
+                        </h3>
+                        <p className="text-sm font-medium text-slate-600 dark:text-slate-300 mt-0.5">
+                          {dayGroup.schedule}
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0 pt-1">
+                        {dayPresets.length} movements
                       </span>
                     </div>
-                    <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
-                      {preset.name}
-                    </h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {preset.cues}
-                    </p>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => applyPresetToForm(preset)}
-                    className="w-full min-h-[40px] px-3.5 py-2 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg hover:bg-amber-500 hover:text-slate-950 transition-colors cursor-pointer"
-                  >
-                    Load into Workout Logger
-                  </button>
-                </div>
-              ))}
+                    {/* Exercise Rows */}
+                    <div className="divide-y divide-slate-200 dark:divide-slate-800/90">
+                      {dayPresets.map((preset) => (
+                        <div
+                          key={preset.name}
+                          className="py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-base font-bold font-display text-slate-900 dark:text-white leading-snug">
+                              {preset.name}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                {preset.targetMuscle}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className="text-slate-400 dark:text-slate-600"
+                              >
+                                ·
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {preset.category}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {preset.optional && (
+                              <span className="px-2 py-0.5 text-[10px] font-extrabold tracking-wider uppercase bg-orange-500 text-slate-950 rounded">
+                                OPTIONAL
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => applyPresetToForm(preset)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-amber-500 hover:border-amber-500 hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              Log Exercise
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Footer prescription */}
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+                      1-2 sets each · 6-8 reps, 10 max
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
