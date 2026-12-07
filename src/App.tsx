@@ -921,9 +921,8 @@ function GymTrackerContent() {
     setSubmitting(false);
   };
 
-  // Export CSV
+  // Export CSV (uses Blob + URL.createObjectURL for reliable downloads across desktop, iOS Safari, and PWA)
   const handleExportCsv = () => {
-    if (filteredWorkouts.length === 0) return;
     const header = [
       'Date',
       'Workout / Exercise',
@@ -936,7 +935,14 @@ function GymTrackerContent() {
       'Est 1RM',
       'Notes',
     ];
-    const rows = filteredWorkouts.map((w) => [
+    const sortedForExport = [...workouts].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      const exCmp = a.exercise.localeCompare(b.exercise);
+      if (exCmp !== 0) return exCmp;
+      return a.setNumber - b.setNumber;
+    });
+    const rows = sortedForExport.map((w) => [
       w.date,
       `"${w.exercise.replace(/"/g, '""')}"`,
       w.category,
@@ -948,16 +954,33 @@ function GymTrackerContent() {
       calculateEpley1RM(w.weight, w.reps),
       `"${w.notes.replace(/"/g, '""')}"`,
     ]);
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvString = [header.join(','), ...rows.map((r) => r.join(','))].join(
+      '\r\n'
+    );
+    const filename = `${(appName || 'ironledger')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')}-workouts-${getTodayIsoDate()}.csv`;
+
+    const blob = new Blob(['\uFEFF' + csvString], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `ironledger-workouts-${getTodayIsoDate()}.csv`);
+    link.href = url;
+    link.setAttribute('download', filename);
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1500);
+
+    setSettingsFeedback(
+      `Downloaded ${filename} (${sortedForExport.length} ${
+        sortedForExport.length === 1 ? 'set' : 'sets'
+      }).`
+    );
   };
 
   // Distinct logged dates for filter bar
@@ -2898,11 +2921,10 @@ function GymTrackerContent() {
 
                 <button
                   type="button"
-                  disabled={filteredWorkouts.length === 0}
                   onClick={handleExportCsv}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 text-amber-500" />
                   <span>Download CSV</span>
                 </button>
 
@@ -3229,11 +3251,10 @@ function GymTrackerContent() {
                 <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-200/70 dark:border-slate-800">
                   <button
                     type="button"
-                    disabled={workouts.length === 0}
                     onClick={handleExportCsv}
-                    className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <Download className="w-3.5 h-3.5 text-amber-500" />
                     <span>Export All Workouts (CSV)</span>
                   </button>
 
