@@ -26,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'IronLedger',
           description:
             'Record and analyze workouts, sets, reps, weights, and training history by date.',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#7e22ce',
+          background_color: '#7e22ce',
           display: 'standalone',
           start_url: '/my-gym/',
           scope: '/my-gym/',

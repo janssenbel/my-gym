@@ -1582,7 +1582,7 @@ function GymTrackerContent() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-100 via-white to-violet-100 dark:from-purple-950 dark:via-slate-950 dark:to-violet-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar Contract: 1-row, 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 bg-gradient-to-r from-purple-700 via-violet-600 to-purple-700 text-white backdrop-blur-md border-b border-purple-500/40 shadow-sm">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-gradient-to-r from-purple-700 via-violet-600 to-purple-700 text-white backdrop-blur-md border-b border-purple-500/40 shadow-sm">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-8 px-6 py-4">
           {/* Zone 1: Single text element wordmark */}
           <a
@@ -1669,7 +1669,7 @@ function GymTrackerContent() {
       </header>
 
       {/* Main Desktop & Touch-Responsive Workspace Canvas */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-8">
         {/* Mobile Section Switcher */}
         <div className="flex md:hidden flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
           {(
