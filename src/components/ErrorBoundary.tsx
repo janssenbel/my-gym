@@ -61,7 +61,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.handleReset}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 rounded-lg hover:opacity-90 transition-opacity cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-slate-900 dark:bg-purple-500 text-white dark:text-slate-950 rounded-lg hover:opacity-90 transition-opacity cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Dismiss & Retry</span>
