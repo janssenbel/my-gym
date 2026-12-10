@@ -371,15 +371,42 @@ function GymTrackerContent() {
     }
   });
 
-  // Form state for logging a workout set
-  const [exercise, setExercise] = useState<string>('Flat press or pec fly');
-  const [category, setCategory] = useState<MuscleCategory>('Chest');
-  const [reps, setReps] = useState<string>('8');
-  const [weight, setWeight] = useState<string>('80');
-  const [unit, setUnit] = useState<WeightUnit>(defaultUnit);
+  // Most recent logged workout entry (used as initial template for recording new sets)
+  const latestInitialWorkout = useMemo(() => {
+    if (workouts.length === 0) return null;
+    const sorted = [...workouts].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      const timeA = a.updatedAt || a.createdAt || '';
+      const timeB = b.updatedAt || b.createdAt || '';
+      const timeCmp = timeB.localeCompare(timeA);
+      if (timeCmp !== 0) return timeCmp;
+      return b.setNumber - a.setNumber;
+    });
+    return sorted[0] || null;
+  }, [workouts]);
+
+  // Form state for logging a workout set (initialized from the most recent previous workout as template)
+  const [exercise, setExercise] = useState<string>(() =>
+    latestInitialWorkout ? latestInitialWorkout.exercise : 'Flat press or pec fly'
+  );
+  const [category, setCategory] = useState<MuscleCategory>(() =>
+    latestInitialWorkout ? latestInitialWorkout.category : 'Chest'
+  );
+  const [reps, setReps] = useState<string>(() =>
+    latestInitialWorkout ? String(latestInitialWorkout.reps) : '8'
+  );
+  const [weight, setWeight] = useState<string>(() =>
+    latestInitialWorkout ? String(latestInitialWorkout.weight) : '80'
+  );
+  const [unit, setUnit] = useState<WeightUnit>(() =>
+    latestInitialWorkout ? latestInitialWorkout.unit : defaultUnit
+  );
   const [setNumber, setSetNumber] = useState<string>('1');
   const [date, setDate] = useState<string>(getTodayIsoDate());
-  const [notes, setNotes] = useState<string>('');
+  const [notes, setNotes] = useState<string>(() =>
+    latestInitialWorkout ? latestInitialWorkout.notes : ''
+  );
   const [quickSplitTab, setQuickSplitTab] = useState<SplitDay>('ANTERIOR DAY');
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
@@ -495,6 +522,102 @@ function GymTrackerContent() {
       appleTitleMeta.setAttribute('content', appName);
     }
   }, [appName]);
+
+  // Find the most recently logged workout entry for a given exercise name
+  const findLatestWorkoutForExercise = (
+    targetExerciseName: string,
+    sourceList: WorkoutEntry[] = workouts
+  ): WorkoutEntry | null => {
+    const key = targetExerciseName.trim().toLowerCase();
+    if (!key) return null;
+    const matches = sourceList.filter(
+      (w) => w.exercise.trim().toLowerCase() === key
+    );
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      if (b.setNumber !== a.setNumber) return b.setNumber - a.setNumber;
+      const timeA = a.updatedAt || a.createdAt || '';
+      const timeB = b.updatedAt || b.createdAt || '';
+      return timeB.localeCompare(timeA);
+    });
+    return matches[0];
+  };
+
+  // Current exercise's most recent previous workout entry (for template indicator)
+  const previousTemplateForCurrentExercise = useMemo(() => {
+    return findLatestWorkoutForExercise(exercise, workouts);
+  }, [exercise, workouts]);
+
+  // Distinct most recent workouts across history for 1-tap template loading
+  const recentDistinctWorkoutTemplates = useMemo(() => {
+    const sorted = [...workouts].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      if (b.setNumber !== a.setNumber) return b.setNumber - a.setNumber;
+      const timeA = a.updatedAt || a.createdAt || '';
+      const timeB = b.updatedAt || b.createdAt || '';
+      return timeB.localeCompare(timeA);
+    });
+    const seen = new Set<string>();
+    const distinct: WorkoutEntry[] = [];
+    for (const item of sorted) {
+      const key = item.exercise.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      distinct.push(item);
+      if (distinct.length >= 6) break;
+    }
+    return distinct;
+  }, [workouts]);
+
+  // Apply a previous workout entry's details as the template for a new set
+  const applyPreviousWorkoutAsTemplate = (entry: WorkoutEntry) => {
+    setFormEditingId(null);
+    setExercise(entry.exercise);
+    setCategory(entry.category);
+    setReps(String(entry.reps));
+    setWeight(String(entry.weight));
+    setUnit(entry.unit);
+    setNotes(entry.notes);
+    setFormFeedback({
+      type: 'success',
+      message: `Loaded template from previous ${entry.exercise} (${entry.weight} ${entry.unit} × ${entry.reps} reps on ${entry.date}).`,
+    });
+    setActiveSection('log');
+  };
+
+  // Select an exercise name and automatically populate details from its previous workout (or fallback preset)
+  const selectExerciseWithTemplate = (
+    targetName: string,
+    fallbackPreset?: ExercisePreset
+  ) => {
+    setExercise(targetName);
+    if (formEditingId) return;
+
+    const previousMatch = findLatestWorkoutForExercise(targetName, workouts);
+    if (previousMatch) {
+      setCategory(previousMatch.category);
+      setReps(String(previousMatch.reps));
+      setWeight(String(previousMatch.weight));
+      setUnit(previousMatch.unit);
+      setNotes(previousMatch.notes);
+      return;
+    }
+
+    const preset =
+      fallbackPreset ||
+      EXERCISE_PRESETS.find(
+        (p) => p.name.trim().toLowerCase() === targetName.trim().toLowerCase()
+      );
+    if (preset) {
+      setCategory(preset.category);
+      setReps(String(preset.defaultReps));
+      setWeight(String(preset.defaultWeightKg));
+      setUnit(defaultUnit);
+    }
+  };
 
   // Auto-compute next set number when exercise or date changes (only when not editing an existing set in the form)
   useEffect(() => {
@@ -656,9 +779,8 @@ function GymTrackerContent() {
     setWorkouts((prev) => [newEntry, ...prev]);
     setFormFeedback({
       type: 'success',
-      message: `Saved ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date})`,
+      message: `Saved ${cleanExercise} — Set #${parsedSetNum}: ${parsedReps} reps × ${parsedWeight} ${unit} (${date}). Details kept as template for next set.`,
     });
-    setNotes('');
     setSubmitting(false);
   };
 
@@ -1571,11 +1693,7 @@ function GymTrackerContent() {
 
   const applyPresetToForm = (preset: ExercisePreset) => {
     setFormEditingId(null);
-    setExercise(preset.name);
-    setCategory(preset.category);
-    setWeight(String(preset.defaultWeightKg));
-    setReps(String(preset.defaultReps));
-    setUnit('kg');
+    selectExerciseWithTemplate(preset.name, preset);
     setActiveSection('log');
   };
 
@@ -2297,6 +2415,83 @@ function GymTrackerContent() {
               </div>
 
               <form onSubmit={handleLogSet} className="space-y-4">
+                {/* Previous Workouts Template Selector & Active Template Banner */}
+                {!formEditingId && workouts.length > 0 && (
+                  <div className="p-3 bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-800/60 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-purple-900 dark:text-purple-200">
+                        Previous Workout Templates
+                      </span>
+                      {previousTemplateForCurrentExercise && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyPreviousWorkoutAsTemplate(
+                              previousTemplateForCurrentExercise
+                            )
+                          }
+                          className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                        >
+                          Re-apply last ({previousTemplateForCurrentExercise.weight}{' '}
+                          {previousTemplateForCurrentExercise.unit} ×{' '}
+                          {previousTemplateForCurrentExercise.reps})
+                        </button>
+                      )}
+                    </div>
+
+                    {previousTemplateForCurrentExercise && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                        Using previous{' '}
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {previousTemplateForCurrentExercise.exercise}
+                        </span>{' '}
+                        ({previousTemplateForCurrentExercise.date}):{' '}
+                        <span className="font-semibold text-purple-700 dark:text-purple-300">
+                          {previousTemplateForCurrentExercise.weight}{' '}
+                          {previousTemplateForCurrentExercise.unit} ×{' '}
+                          {previousTemplateForCurrentExercise.reps} reps
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentDistinctWorkoutTemplates.map((prevEntry) => {
+                        const isCurrentExercise =
+                          prevEntry.exercise.trim().toLowerCase() ===
+                          exercise.trim().toLowerCase();
+                        return (
+                          <button
+                            key={prevEntry.id}
+                            type="button"
+                            onClick={() =>
+                              applyPreviousWorkoutAsTemplate(prevEntry)
+                            }
+                            className={`px-2.5 py-1 text-[11px] rounded-lg border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                              isCurrentExercise
+                                ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white font-semibold'
+                                : 'bg-white dark:bg-slate-900 border-purple-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-purple-500'
+                            }`}
+                          >
+                            <span className="truncate max-w-[140px]">
+                              {prevEntry.exercise}
+                            </span>
+                            <span
+                              className={`font-mono tabular-nums text-[10px] ${
+                                isCurrentExercise
+                                  ? 'text-purple-100'
+                                  : 'text-purple-600 dark:text-purple-400'
+                              }`}
+                            >
+                              {prevEntry.weight}
+                              {prevEntry.unit}×{prevEntry.reps}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Workout / Exercise Name */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -2315,14 +2510,24 @@ function GymTrackerContent() {
                     type="text"
                     list="exercise-presets-datalist"
                     value={exercise}
-                    onChange={(e) => setExercise(e.target.value)}
+                    onChange={(e) => selectExerciseWithTemplate(e.target.value)}
                     placeholder="e.g., Barbell Bench Press, Back Squat..."
                     maxLength={EXERCISE_MAX_LEN}
                     required
                     className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
                   />
                   <datalist id="exercise-presets-datalist">
-                    {EXERCISE_PRESETS.map((p) => (
+                    {recentDistinctWorkoutTemplates.map((w) => (
+                      <option key={`prev-${w.id}`} value={w.exercise} />
+                    ))}
+                    {EXERCISE_PRESETS.filter(
+                      (p) =>
+                        !recentDistinctWorkoutTemplates.some(
+                          (w) =>
+                            w.exercise.trim().toLowerCase() ===
+                            p.name.trim().toLowerCase()
+                        )
+                    ).map((p) => (
                       <option key={p.name} value={p.name} />
                     ))}
                   </datalist>
@@ -2358,11 +2563,9 @@ function GymTrackerContent() {
                         <button
                           key={preset.name}
                           type="button"
-                          onClick={() => {
-                            setExercise(preset.name);
-                            setCategory(preset.category);
-                            setReps(String(preset.defaultReps));
-                          }}
+                          onClick={() =>
+                            selectExerciseWithTemplate(preset.name, preset)
+                          }
                           className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             exercise === preset.name
                               ? 'bg-slate-900 dark:bg-slate-800 border-slate-900 dark:border-slate-700 text-white'
@@ -3059,6 +3262,16 @@ function GymTrackerContent() {
                                 >
                                   <Edit3 className="w-3 h-3" />
                                   <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyPreviousWorkoutAsTemplate(entry)
+                                  }
+                                  title="Use this workout's details as template for a new set"
+                                  className="px-2 py-1 text-xs font-medium text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-600 hover:text-white rounded-md transition-colors cursor-pointer"
+                                >
+                                  Template
                                 </button>
                                 <button
                                   type="button"
