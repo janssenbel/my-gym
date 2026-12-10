@@ -15,6 +15,8 @@ import {
   ArrowUpDown,
   Sparkles,
   Smartphone,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './usePWAInstall';
@@ -41,8 +43,18 @@ export interface WorkoutEntry {
   setNumber: number;
   date: string; // YYYY-MM-DD
   notes: string;
+  locked?: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
+}
+
+export interface CreatineEntry {
+  date: string; // YYYY-MM-DD
+  taken: boolean;
+  grams: number;
+  timeOfDay: string;
+  notes: string;
+  updatedAt: string;
 }
 
 export const CATEGORIES: MuscleCategory[] = [
@@ -301,10 +313,12 @@ type ActiveSection =
   | 'history'
   | 'analytics'
   | 'library'
+  | 'creatine'
   | 'summary'
   | 'settings';
 
 const WORKOUTS_STORAGE_KEY = 'ironledger_workouts_v1';
+const CREATINE_STORAGE_KEY = 'ironledger_creatine_v1';
 
 function loadStoredWorkouts(): WorkoutEntry[] {
   try {
@@ -329,6 +343,7 @@ function loadStoredWorkouts(): WorkoutEntry[] {
             ? d.date
             : getTodayIsoDate(),
         notes: String(d.notes ?? ''),
+        locked: Boolean(d.locked),
         createdAt: typeof d.createdAt === 'string' ? d.createdAt : null,
         updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
       }));
@@ -340,6 +355,44 @@ function loadStoredWorkouts(): WorkoutEntry[] {
 function saveStoredWorkouts(entries: WorkoutEntry[]): void {
   try {
     localStorage.setItem(WORKOUTS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function loadStoredCreatine(): CreatineEntry[] {
+  try {
+    const raw = localStorage.getItem(CREATINE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          typeof item.date === 'string' &&
+          DATE_REGEX.test(item.date)
+      )
+      .map((d) => ({
+        date: String(d.date),
+        taken: d.taken !== false,
+        grams: Math.max(1, Number(d.grams ?? 5)),
+        timeOfDay: String(d.timeOfDay ?? 'Post-Workout'),
+        notes: String(d.notes ?? ''),
+        updatedAt:
+          typeof d.updatedAt === 'string'
+            ? d.updatedAt
+            : new Date().toISOString(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredCreatine(entries: CreatineEntry[]): void {
+  try {
+    localStorage.setItem(CREATINE_STORAGE_KEY, JSON.stringify(entries));
   } catch {
     // Ignore storage write errors
   }
@@ -360,6 +413,17 @@ function GymTrackerContent() {
   const [workouts, setWorkouts] = useState<WorkoutEntry[]>(() =>
     loadStoredWorkouts()
   );
+
+  // Offline-first creatine logs persisted in localStorage
+  const [creatineLogs, setCreatineLogs] = useState<CreatineEntry[]>(() =>
+    loadStoredCreatine()
+  );
+  const [creatineDate, setCreatineDate] = useState<string>(getTodayIsoDate());
+  const [creatineGrams, setCreatineGrams] = useState<string>('5');
+  const [creatineTimeOfDay, setCreatineTimeOfDay] =
+    useState<string>('Post-Workout');
+  const [creatineNotes, setCreatineNotes] = useState<string>('');
+  const [creatineFeedback, setCreatineFeedback] = useState<string | null>(null);
 
   // Default weight unit preference persisted in localStorage
   const [defaultUnit, setDefaultUnit] = useState<WeightUnit>(() => {
@@ -501,11 +565,19 @@ function GymTrackerContent() {
     saveStoredWorkouts(workouts);
   }, [workouts]);
 
-  // Sync workouts across multiple open tabs
+  // Persist creatine logs to localStorage on every update
+  useEffect(() => {
+    saveStoredCreatine(creatineLogs);
+  }, [creatineLogs]);
+
+  // Sync workouts and creatine logs across multiple open tabs
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === WORKOUTS_STORAGE_KEY) {
         setWorkouts(loadStoredWorkouts());
+      }
+      if (event.key === CREATINE_STORAGE_KEY) {
+        setCreatineLogs(loadStoredCreatine());
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -816,8 +888,120 @@ function GymTrackerContent() {
     });
   };
 
+  // Toggle lock status on a single recorded workout set
+  const handleToggleLockSet = (entry: WorkoutEntry) => {
+    const nextLocked = !entry.locked;
+    const nowIso = new Date().toISOString();
+    setWorkouts((prev) =>
+      prev.map((item) =>
+        item.id === entry.id
+          ? { ...item, locked: nextLocked, updatedAt: nowIso }
+          : item
+      )
+    );
+    if (nextLocked) {
+      if (editingId === entry.id) setEditingId(null);
+      if (formEditingId === entry.id) setFormEditingId(null);
+    }
+    setFormFeedback({
+      type: 'success',
+      message: nextLocked
+        ? `Locked ${entry.exercise} (Set #${entry.setNumber} on ${entry.date}).`
+        : `Unlocked ${entry.exercise} (Set #${entry.setNumber} on ${entry.date}).`,
+    });
+  };
+
+  // Lock or unlock all recorded workout sets for a specific training date (e.g. after going to the gym)
+  const handleToggleLockSessionDate = (
+    targetDate: string,
+    shouldLock: boolean
+  ) => {
+    const matching = workouts.filter((w) => w.date === targetDate);
+    if (matching.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setWorkouts((prev) =>
+      prev.map((item) =>
+        item.date === targetDate
+          ? { ...item, locked: shouldLock, updatedAt: nowIso }
+          : item
+      )
+    );
+    if (shouldLock) {
+      if (editingId && matching.some((m) => m.id === editingId)) {
+        setEditingId(null);
+      }
+      if (formEditingId && matching.some((m) => m.id === formEditingId)) {
+        setFormEditingId(null);
+      }
+    }
+    setFormFeedback({
+      type: 'success',
+      message: shouldLock
+        ? `Locked all ${matching.length} recorded workout ${
+            matching.length === 1 ? 'set' : 'sets'
+          } for ${targetDate}.`
+        : `Unlocked all ${matching.length} recorded workout ${
+            matching.length === 1 ? 'set' : 'sets'
+          } for ${targetDate}.`,
+    });
+  };
+
+  // Log or toggle Creatine intake for a given date
+  const handleLogCreatineForDate = (
+    targetDate: string,
+    takenState: boolean,
+    customGrams?: number,
+    customTime?: string,
+    customNotes?: string
+  ) => {
+    if (!DATE_REGEX.test(targetDate)) return;
+    const nowIso = new Date().toISOString();
+    const gramsVal =
+      customGrams !== undefined
+        ? customGrams
+        : Math.max(1, Math.min(50, Number(creatineGrams) || 5));
+    const timeVal =
+      customTime !== undefined ? customTime : creatineTimeOfDay || 'Post-Workout';
+    const notesVal =
+      customNotes !== undefined ? customNotes : creatineNotes.trim().slice(0, 120);
+
+    setCreatineLogs((prev) => {
+      const exists = prev.find((c) => c.date === targetDate);
+      if (!takenState) {
+        return prev.filter((c) => c.date !== targetDate);
+      }
+      const updatedEntry: CreatineEntry = {
+        date: targetDate,
+        taken: true,
+        grams: gramsVal,
+        timeOfDay: timeVal,
+        notes: notesVal,
+        updatedAt: nowIso,
+      };
+      if (exists) {
+        return prev.map((c) => (c.date === targetDate ? updatedEntry : c));
+      }
+      return [updatedEntry, ...prev].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      );
+    });
+
+    setCreatineFeedback(
+      takenState
+        ? `Logged Creatine taken on ${targetDate} (${gramsVal}g · ${timeVal}).`
+        : `Marked Creatine as not taken on ${targetDate}.`
+    );
+  };
+
   // Start inline editing right inside any table row
   const startEditing = (entry: WorkoutEntry) => {
+    if (entry.locked) {
+      setFormFeedback({
+        type: 'error',
+        message: `${entry.exercise} (Set #${entry.setNumber}) is locked. Tap Unlock first to edit.`,
+      });
+      return;
+    }
     setEditingId(entry.id);
     setEditExercise(entry.exercise);
     setEditCategory(entry.category);
@@ -831,6 +1015,13 @@ function GymTrackerContent() {
 
   // Load any recorded entry into the left-column Tactile Form Editor
   const loadIntoFormEditor = (entry: WorkoutEntry) => {
+    if (entry.locked) {
+      setFormFeedback({
+        type: 'error',
+        message: `${entry.exercise} (Set #${entry.setNumber}) is locked. Tap Unlock first to edit.`,
+      });
+      return;
+    }
     setFormEditingId(entry.id);
     setExercise(entry.exercise);
     setCategory(entry.category);
@@ -908,6 +1099,14 @@ function GymTrackerContent() {
     oldDate: string,
     entries: WorkoutEntry[]
   ) => {
+    if (entries.some((e) => e.locked)) {
+      setFormFeedback({
+        type: 'error',
+        message: `Session ${oldDate} has locked sets. Unlock the session before moving its date.`,
+      });
+      setReassigningSessionDate(null);
+      return;
+    }
     if (
       newSessionDateTarget.length !== 10 ||
       !DATE_REGEX.test(newSessionDateTarget)
@@ -948,6 +1147,14 @@ function GymTrackerContent() {
   };
 
   const handleDeleteSet = (entryId: string, exerciseName: string) => {
+    const target = workouts.find((item) => item.id === entryId);
+    if (target?.locked) {
+      setFormFeedback({
+        type: 'error',
+        message: `${exerciseName} set is locked. Tap Unlock first to delete it.`,
+      });
+      return;
+    }
     setWorkouts((prev) => prev.filter((item) => item.id !== entryId));
     if (editingId === entryId) setEditingId(null);
     if (formEditingId === entryId) setFormEditingId(null);
@@ -1762,6 +1969,17 @@ function GymTrackerContent() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveSection('creatine')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSection === 'creatine'
+                  ? 'border-white text-white font-semibold'
+                  : 'border-transparent hover:text-white'
+              }`}
+            >
+              Creatine
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveSection('summary')}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'summary'
@@ -1796,6 +2014,7 @@ function GymTrackerContent() {
               { id: 'history', label: 'Dates' },
               { id: 'analytics', label: 'PRs' },
               { id: 'library', label: 'Presets' },
+              { id: 'creatine', label: 'Creatine' },
               { id: 'summary', label: 'Summary' },
               { id: 'settings', label: 'Settings' },
             ] as const
@@ -2836,42 +3055,86 @@ function GymTrackerContent() {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full min-h-[48px] px-5 py-3 text-sm font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {formEditingId ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>
-                          {submitting
-                            ? 'Updating Workout Set...'
-                            : `Save Edited Set #${setNumber} (${date})`}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-4 h-4" />
-                        <span>
-                          {submitting
-                            ? 'Saving Workout Set...'
-                            : `Record Set #${setNumber} (${date})`}
-                        </span>
-                      </>
-                    )}
-                  </button>
-
-                  {formEditingId && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
                     <button
-                      type="button"
-                      onClick={cancelFormEditing}
-                      className="min-h-[48px] px-4 py-3 text-sm font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full min-h-[48px] px-5 py-3 text-sm font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      Cancel
+                      {formEditingId ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>
+                            {submitting
+                              ? 'Updating Workout Set...'
+                              : `Save Edited Set #${setNumber} (${date})`}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            {submitting
+                              ? 'Saving Workout Set...'
+                              : `Record Set #${setNumber} (${date})`}
+                          </span>
+                        </>
+                      )}
                     </button>
-                  )}
+
+                    {formEditingId && (
+                      <button
+                        type="button"
+                        onClick={cancelFormEditing}
+                        className="min-h-[48px] px-4 py-3 text-sm font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Lock / Unlock Today's (or Selected Date's) Recorded Workout After Gym */}
+                  {(() => {
+                    const setsOnSelectedDate = workouts.filter(
+                      (w) => w.date === date
+                    );
+                    if (setsOnSelectedDate.length === 0) return null;
+                    const allLockedOnDate = setsOnSelectedDate.every(
+                      (w) => w.locked
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleToggleLockSessionDate(date, !allLockedOnDate)
+                        }
+                        className={`w-full min-h-[42px] px-4 py-2.5 text-xs font-semibold rounded-lg border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                          allLockedOnDate
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
+                            : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-200 hover:bg-purple-100 dark:hover:bg-purple-900/50'
+                        }`}
+                      >
+                        {allLockedOnDate ? (
+                          <>
+                            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>
+                              Workout Locked for {date} ({setsOnSelectedDate.length}{' '}
+                              {setsOnSelectedDate.length === 1 ? 'set' : 'sets'}) · Tap to Unlock
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                            <span>
+                              Lock Recorded Workout for {date} ({setsOnSelectedDate.length}{' '}
+                              {setsOnSelectedDate.length === 1 ? 'set' : 'sets'})
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
               </form>
             </section>
@@ -2884,7 +3147,7 @@ function GymTrackerContent() {
                     Recorded Workout Sets
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Showing {filteredWorkouts.length} of {workouts.length} logged sets · Click any field or Edit to modify workout, reps, weight, or date
+                    Showing {filteredWorkouts.length} of {workouts.length} logged sets · Lock sets after the gym to prevent accidental changes
                   </p>
                 </div>
 
@@ -3256,13 +3519,41 @@ function GymTrackerContent() {
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => startEditing(entry)}
-                                  title="Inline edit workout, reps, weight & date"
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-purple-600 hover:text-white rounded-md transition-colors cursor-pointer"
+                                  onClick={() => handleToggleLockSet(entry)}
+                                  title={
+                                    entry.locked
+                                      ? 'Workout is locked — tap to unlock'
+                                      : 'Lock recorded workout after the gym'
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                                    entry.locked
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-purple-600 hover:text-white'
+                                  }`}
                                 >
-                                  <Edit3 className="w-3 h-3" />
-                                  <span>Edit</span>
+                                  {entry.locked ? (
+                                    <>
+                                      <Lock className="w-3 h-3" />
+                                      <span>Locked</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Unlock className="w-3 h-3" />
+                                      <span>Lock</span>
+                                    </>
+                                  )}
                                 </button>
+                                {!entry.locked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditing(entry)}
+                                    title="Inline edit workout, reps, weight & date"
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-purple-600 hover:text-white rounded-md transition-colors cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -3273,14 +3564,16 @@ function GymTrackerContent() {
                                 >
                                   Template
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => loadIntoFormEditor(entry)}
-                                  title="Open in full tactile editor form"
-                                  className="px-2 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-                                >
-                                  Form
-                                </button>
+                                {!entry.locked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => loadIntoFormEditor(entry)}
+                                    title="Open in full tactile editor form"
+                                    className="px-2 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                                  >
+                                    Form
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleDuplicateSet(entry)}
@@ -3289,16 +3582,18 @@ function GymTrackerContent() {
                                 >
                                   <Copy className="w-3.5 h-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleDeleteSet(entry.id, entry.exercise)
-                                  }
-                                  title="Delete set"
-                                  className="p-1.5 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 rounded transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {!entry.locked && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDeleteSet(entry.id, entry.exercise)
+                                    }
+                                    title="Delete set"
+                                    className="p-1.5 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 rounded transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -3372,50 +3667,89 @@ function GymTrackerContent() {
                             })}
                           </span>
 
-                          {isReassigningDate ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <input
-                                type="date"
-                                value={newSessionDateTarget}
-                                onChange={(e) =>
-                                  setNewSessionDateTarget(e.target.value)
-                                }
-                                className="px-2 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-purple-500 rounded-md"
-                              />
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() =>
-                                  handleReassignSessionDate(
-                                    session.date,
-                                    session.entries
-                                  )
-                                }
-                                className="px-2.5 py-1 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-md hover:from-purple-500 hover:to-violet-500 cursor-pointer"
-                              >
-                                Move Date
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setReassigningSessionDate(null)}
-                                className="px-2 py-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReassigningSessionDate(session.date);
-                                setNewSessionDateTarget(session.date);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Calendar className="w-3 h-3" />
-                              <span>Edit Session Date</span>
-                            </button>
-                          )}
+                          {(() => {
+                            const sessionAllLocked = session.entries.every(
+                              (e) => e.locked
+                            );
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleLockSessionDate(
+                                      session.date,
+                                      !sessionAllLocked
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                    sessionAllLocked
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                                      : 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-600 hover:text-white'
+                                  }`}
+                                >
+                                  {sessionAllLocked ? (
+                                    <>
+                                      <Lock className="w-3 h-3" />
+                                      <span>Session Locked (Tap to Unlock)</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Unlock className="w-3 h-3" />
+                                      <span>Lock Session</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                {!sessionAllLocked &&
+                                  (isReassigningDate ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <input
+                                        type="date"
+                                        value={newSessionDateTarget}
+                                        onChange={(e) =>
+                                          setNewSessionDateTarget(e.target.value)
+                                        }
+                                        className="px-2 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-purple-500 rounded-md"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={submitting}
+                                        onClick={() =>
+                                          handleReassignSessionDate(
+                                            session.date,
+                                            session.entries
+                                          )
+                                        }
+                                        className="px-2.5 py-1 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-md hover:from-purple-500 hover:to-violet-500 cursor-pointer"
+                                      >
+                                        Move Date
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReassigningSessionDate(null)
+                                        }
+                                        className="px-2 py-1 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReassigningSessionDate(session.date);
+                                        setNewSessionDateTarget(session.date);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+                                    >
+                                      <Calendar className="w-3 h-3" />
+                                      <span>Edit Session Date</span>
+                                    </button>
+                                  ))}
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
@@ -3600,31 +3934,58 @@ function GymTrackerContent() {
                                     <div className="inline-flex items-center gap-1">
                                       <button
                                         type="button"
-                                        onClick={() => startEditing(item)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-purple-600 hover:text-white rounded transition-colors cursor-pointer"
+                                        onClick={() => handleToggleLockSet(item)}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                                          item.locked
+                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-purple-600 hover:text-white'
+                                        }`}
                                       >
-                                        <Edit3 className="w-3 h-3" />
-                                        <span>Edit</span>
+                                        {item.locked ? (
+                                          <>
+                                            <Lock className="w-3 h-3" />
+                                            <span>Locked</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Unlock className="w-3 h-3" />
+                                            <span>Lock</span>
+                                          </>
+                                        )}
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => loadIntoFormEditor(item)}
-                                        className="px-2 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer"
-                                      >
-                                        Form
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleDeleteSet(
-                                            item.id,
-                                            item.exercise
-                                          )
-                                        }
-                                        className="p-1 text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
+                                      {!item.locked && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => startEditing(item)}
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-purple-600 hover:text-white rounded transition-colors cursor-pointer"
+                                          >
+                                            <Edit3 className="w-3 h-3" />
+                                            <span>Edit</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              loadIntoFormEditor(item)
+                                            }
+                                            className="px-2 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer"
+                                          >
+                                            Form
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleDeleteSet(
+                                                item.id,
+                                                item.exercise
+                                              )
+                                            }
+                                            className="p-1 text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
                                     </div>
                                   </td>
                                 </tr>
@@ -3812,6 +4173,476 @@ function GymTrackerContent() {
               })}
             </div>
           </section>
+        )}
+
+        {/* SECTION 4.5: CREATINE DAILY LOG & 30-DAY CREATINE CALENDAR */}
+        {activeSection === 'creatine' && (
+          <div className="space-y-8">
+            {(() => {
+              const todayIso = getTodayIsoDate();
+              const byDate = new Map<string, CreatineEntry>();
+              creatineLogs.forEach((c) => {
+                if (c.taken) byDate.set(c.date, c);
+              });
+              const todayEntry = byDate.get(todayIso);
+              const selectedEntry = byDate.get(creatineDate);
+
+              // Build 30-day creatine calendar
+              const last30DaysCreatine: Array<{
+                iso: string;
+                monthShort: string;
+                dayNum: string;
+                fullLabel: string;
+                dayOfWeekIndex: number;
+                isToday: boolean;
+                entry: CreatineEntry | null;
+              }> = [];
+
+              for (let i = -29; i <= 0; i++) {
+                const iso = getOffsetIsoDate(i);
+                const parsed = new Date(`${iso}T12:00:00`);
+                last30DaysCreatine.push({
+                  iso,
+                  monthShort: parsed.toLocaleDateString('en-US', {
+                    month: 'short',
+                  }),
+                  dayNum: parsed.toLocaleDateString('en-US', {
+                    day: 'numeric',
+                  }),
+                  fullLabel: parsed.toLocaleDateString('en-US', {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  }),
+                  dayOfWeekIndex: parsed.getDay(),
+                  isToday: i === 0,
+                  entry: byDate.get(iso) || null,
+                });
+              }
+
+              const takenCount30 = last30DaysCreatine.filter(
+                (d) => d.entry !== null
+              ).length;
+              const leadingEmpty =
+                last30DaysCreatine.length > 0
+                  ? last30DaysCreatine[0].dayOfWeekIndex
+                  : 0;
+
+              return (
+                <>
+                  {/* Top Quick Banner: Today's Creatine Status */}
+                  <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                        <h2 className="text-lg font-bold font-display text-slate-900 dark:text-white">
+                          Daily Creatine Log
+                        </h2>
+                        {todayEntry ? (
+                          <span className="px-2.5 py-0.5 text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 rounded-md">
+                            Taken Today ({todayEntry.grams}g · {todayEntry.timeOfDay})
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-md">
+                            Not Logged Today ({todayIso})
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Record whether you took creatine each day · {takenCount30} / 30 days taken in the last 30 days
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleLogCreatineForDate(todayIso, !todayEntry)
+                      }
+                      className={`min-h-[44px] px-5 py-2.5 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer ${
+                        todayEntry
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                          : 'bg-gradient-to-r from-purple-600 to-violet-600 text-white hover:from-purple-500 hover:to-violet-500'
+                      }`}
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {todayEntry
+                          ? `Creatine Taken Today (${todayEntry.grams}g) · Tap to Undo`
+                          : `Mark Creatine Taken Today (${todayIso})`}
+                      </span>
+                    </button>
+                  </section>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                    {/* Left Column (5 cols): Creatine Day Logger Form */}
+                    <section className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+                        <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                          Log Creatine for Date
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Select a date, dose, and time of day to record your daily creatine intake.
+                        </p>
+                      </div>
+
+                      {/* Rapid 7-Day Selector */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <label
+                            htmlFor="creatine-date-input"
+                            className="font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            Date
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setCreatineDate(todayIso)}
+                            className="text-purple-600 dark:text-purple-400 hover:underline font-medium cursor-pointer"
+                          >
+                            Set to Today
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1.5">
+                          {recentSevenDays.map((d) => {
+                            const isSelected = creatineDate === d.iso;
+                            const isTakenOnDay = byDate.has(d.iso);
+                            return (
+                              <button
+                                key={d.iso}
+                                type="button"
+                                onClick={() => {
+                                  setCreatineDate(d.iso);
+                                  const existing = byDate.get(d.iso);
+                                  if (existing) {
+                                    setCreatineGrams(String(existing.grams));
+                                    setCreatineTimeOfDay(existing.timeOfDay);
+                                    setCreatineNotes(existing.notes);
+                                  }
+                                }}
+                                className={`min-h-[48px] py-1.5 px-1 rounded-lg border text-center transition-colors cursor-pointer relative ${
+                                  isSelected
+                                    ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white font-semibold'
+                                    : isTakenOnDay
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-200 font-semibold'
+                                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                                }`}
+                              >
+                                <div className="text-[10px] leading-tight">
+                                  {d.dayName}
+                                </div>
+                                <div className="text-xs font-mono tabular-nums mt-0.5">
+                                  {d.iso.slice(8)}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <input
+                          id="creatine-date-input"
+                          type="date"
+                          value={creatineDate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCreatineDate(val);
+                            const existing = byDate.get(val);
+                            if (existing) {
+                              setCreatineGrams(String(existing.grams));
+                              setCreatineTimeOfDay(existing.timeOfDay);
+                              setCreatineNotes(existing.notes);
+                            }
+                          }}
+                          className="w-full min-h-[44px] px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+
+                      {/* Dose (Grams) */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="creatine-grams-input"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Dose (grams)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {[3, 5, 10].map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => setCreatineGrams(String(g))}
+                              className={`px-3 py-2 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
+                                Number(creatineGrams) === g
+                                  ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white'
+                                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {g}g
+                            </button>
+                          ))}
+                          <input
+                            id="creatine-grams-input"
+                            type="number"
+                            min={1}
+                            max={50}
+                            step="0.5"
+                            value={creatineGrams}
+                            onChange={(e) => setCreatineGrams(e.target.value)}
+                            className="w-full min-h-[40px] px-3 py-1.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Time of Day */}
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                          When Taken
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(
+                            [
+                              'Morning',
+                              'Pre-Workout',
+                              'Post-Workout',
+                              'Evening',
+                            ] as const
+                          ).map((tod) => (
+                            <button
+                              key={tod}
+                              type="button"
+                              onClick={() => setCreatineTimeOfDay(tod)}
+                              className={`py-2 px-3 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                                creatineTimeOfDay === tod
+                                  ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white'
+                                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {tod}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Optional Notes */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="creatine-notes-input"
+                          className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          Notes (Optional)
+                        </label>
+                        <input
+                          id="creatine-notes-input"
+                          type="text"
+                          value={creatineNotes}
+                          onChange={(e) => setCreatineNotes(e.target.value)}
+                          maxLength={120}
+                          placeholder="e.g., Monohydrate with post-workout shake"
+                          className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+
+                      {creatineFeedback && (
+                        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">
+                          {creatineFeedback}
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleLogCreatineForDate(creatineDate, true)
+                          }
+                          className="w-full min-h-[46px] px-4 py-2.5 text-sm font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>
+                            {selectedEntry
+                              ? `Update Creatine Log for ${creatineDate}`
+                              : `Mark Creatine Taken on ${creatineDate}`}
+                          </span>
+                        </button>
+
+                        {selectedEntry && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleLogCreatineForDate(creatineDate, false)
+                            }
+                            className="w-full min-h-[40px] px-4 py-2 text-xs font-semibold bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-500/20 transition-colors cursor-pointer"
+                          >
+                            Mark as Not Taken on {creatineDate}
+                          </button>
+                        )}
+                      </div>
+                    </section>
+
+                    {/* Right Column (7 cols): 30-Day Creatine Calendar & History */}
+                    <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+                        <div>
+                          <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
+                            30-Day Creatine Calendar
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Tap any day to toggle or view creatine intake
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" />
+                            <span>Taken ({takenCount30}/30d)</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded-xs bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 inline-block" />
+                            <span>Not Taken</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* 7-Column Calendar Grid */}
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 pb-1">
+                          <div>Sun</div>
+                          <div>Mon</div>
+                          <div>Tue</div>
+                          <div>Wed</div>
+                          <div>Thu</div>
+                          <div>Fri</div>
+                          <div>Sat</div>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1.5">
+                          {Array.from({ length: leadingEmpty }).map((_, idx) => (
+                            <div
+                              key={`c-empty-${idx}`}
+                              className="h-16 rounded-xl bg-slate-50/40 dark:bg-slate-950/30 border border-dashed border-slate-200/60 dark:border-slate-800/50"
+                              aria-hidden="true"
+                            />
+                          ))}
+
+                          {last30DaysCreatine.map((day, idx) => {
+                            const isTaken = day.entry !== null;
+                            const isSelected = creatineDate === day.iso;
+                            const showMonth =
+                              idx === 0 || day.dayNum === '1' || day.isToday;
+
+                            return (
+                              <button
+                                key={day.iso}
+                                type="button"
+                                onClick={() => {
+                                  setCreatineDate(day.iso);
+                                  handleLogCreatineForDate(day.iso, !isTaken);
+                                }}
+                                title={`${day.fullLabel}: ${
+                                  isTaken
+                                    ? `Creatine Taken (${day.entry?.grams}g) — Tap to mark not taken`
+                                    : 'Not Taken — Tap to mark taken'
+                                }`}
+                                className={`h-16 p-2 rounded-xl border text-left flex flex-col justify-between transition-all cursor-pointer ${
+                                  isTaken
+                                    ? isSelected
+                                      ? 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-purple-500/50'
+                                      : 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-500/40 text-slate-900 dark:text-white hover:bg-emerald-500/25'
+                                    : isSelected
+                                    ? 'bg-purple-50 dark:bg-slate-800 border-purple-500 ring-2 ring-purple-500/40 text-slate-900 dark:text-white'
+                                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-purple-400'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-xs font-mono tabular-nums font-bold leading-none">
+                                    {showMonth
+                                      ? `${day.monthShort} ${day.dayNum}`
+                                      : day.dayNum}
+                                  </span>
+                                  {day.isToday && (
+                                    <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded-xs bg-purple-600 text-white leading-none">
+                                      Today
+                                    </span>
+                                  )}
+                                </div>
+
+                                {isTaken ? (
+                                  <div
+                                    className={`inline-flex items-center gap-1 text-[11px] font-bold font-mono tabular-nums ${
+                                      isSelected
+                                        ? 'text-white'
+                                        : 'text-emerald-700 dark:text-emerald-300'
+                                    }`}
+                                  >
+                                    <Check className="w-3 h-3 shrink-0" />
+                                    <span>{day.entry?.grams}g</span>
+                                  </div>
+                                ) : (
+                                  <div className="text-[10px] text-slate-400 dark:text-slate-600">
+                                    —
+                                  </div>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Logged Creatine Days List */}
+                      <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Logged Creatine History ({creatineLogs.length}{' '}
+                          {creatineLogs.length === 1 ? 'day' : 'days'})
+                        </h4>
+                        {creatineLogs.length === 0 ? (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                            No creatine days logged yet. Tap any date on the calendar or tap &ldquo;Mark Creatine Taken Today&rdquo;.
+                          </p>
+                        ) : (
+                          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            {creatineLogs.map((c) => (
+                              <div
+                                key={c.date}
+                                className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                                      {c.date}
+                                    </span>
+                                    <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-md font-mono tabular-nums">
+                                      Taken · {c.grams}g
+                                    </span>
+                                    <span className="text-xs text-purple-600 dark:text-purple-400 font-medium">
+                                      {c.timeOfDay}
+                                    </span>
+                                  </div>
+                                  {c.notes && (
+                                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                      {c.notes}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleLogCreatineForDate(c.date, false)
+                                  }
+                                  title="Remove creatine log for this date"
+                                  className="p-1.5 text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         )}
 
         {/* SECTION 5: SETTINGS TAB */}
