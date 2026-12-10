@@ -472,6 +472,7 @@ function GymTrackerContent() {
     latestInitialWorkout ? latestInitialWorkout.notes : ''
   );
   const [quickSplitTab, setQuickSplitTab] = useState<SplitDay>('ANTERIOR DAY');
+  const [isCustomExercise, setIsCustomExercise] = useState<boolean>(false);
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -660,12 +661,31 @@ function GymTrackerContent() {
     setActiveSection('log');
   };
 
+  // Distinct custom exercises from recorded history not already in EXERCISE_PRESETS
+  const customLoggedExercises = useMemo(() => {
+    const presetLowerSet = new Set(
+      EXERCISE_PRESETS.map((p) => p.name.trim().toLowerCase())
+    );
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const w of workouts) {
+      const trimmed = w.exercise.trim();
+      const lower = trimmed.toLowerCase();
+      if (trimmed && !presetLowerSet.has(lower) && !seen.has(lower)) {
+        seen.add(lower);
+        list.push(trimmed);
+      }
+    }
+    return list;
+  }, [workouts]);
+
   // Select an exercise name and automatically populate details from its previous workout (or fallback preset)
   const selectExerciseWithTemplate = (
     targetName: string,
     fallbackPreset?: ExercisePreset
   ) => {
     setExercise(targetName);
+    setIsCustomExercise(false);
     if (formEditingId) return;
 
     const previousMatch = findLatestWorkoutForExercise(targetName, workouts);
@@ -2711,91 +2731,104 @@ function GymTrackerContent() {
                   </div>
                 )}
 
-                {/* Workout / Exercise Name */}
+                {/* Workout / Exercise Name Dropdown List */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label
-                      htmlFor="exercise-input"
+                      htmlFor="exercise-select"
                       className="text-xs font-medium text-slate-700 dark:text-slate-300"
                     >
                       Workout / Exercise Name
                     </label>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                      {exercise.length}/{EXERCISE_MAX_LEN}
-                    </span>
-                  </div>
-                  <input
-                    id="exercise-input"
-                    type="text"
-                    list="exercise-presets-datalist"
-                    value={exercise}
-                    onChange={(e) => selectExerciseWithTemplate(e.target.value)}
-                    placeholder="e.g., Barbell Bench Press, Back Squat..."
-                    maxLength={EXERCISE_MAX_LEN}
-                    required
-                    className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
-                  />
-                  <datalist id="exercise-presets-datalist">
-                    {recentDistinctWorkoutTemplates.map((w) => (
-                      <option key={`prev-${w.id}`} value={w.exercise} />
-                    ))}
-                    {EXERCISE_PRESETS.filter(
-                      (p) =>
-                        !recentDistinctWorkoutTemplates.some(
-                          (w) =>
-                            w.exercise.trim().toLowerCase() ===
-                            p.name.trim().toLowerCase()
-                        )
-                    ).map((p) => (
-                      <option key={p.name} value={p.name} />
-                    ))}
-                  </datalist>
-
-                  {/* Quick Anterior / Posterior Split Exercise Selector Buttons */}
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center gap-1.5">
-                      {(
-                        [
-                          { id: 'ANTERIOR DAY', label: 'Anterior Day (Mon + Thu)' },
-                          { id: 'POSTERIOR DAY', label: 'Posterior Day (Tue + Fri)' },
-                        ] as const
-                      ).map((split) => (
-                        <button
-                          key={split.id}
-                          type="button"
-                          onClick={() => setQuickSplitTab(split.id)}
-                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
-                            quickSplitTab === split.id
-                              ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white'
-                              : 'bg-slate-100 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {split.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {EXERCISE_PRESETS.filter(
-                        (p) => p.splitDay === quickSplitTab
-                      ).map((preset) => (
-                        <button
-                          key={preset.name}
-                          type="button"
-                          onClick={() =>
-                            selectExerciseWithTemplate(preset.name, preset)
+                    {isCustomExercise ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomExercise(false);
+                          if (!exercise.trim()) {
+                            selectExerciseWithTemplate(EXERCISE_PRESETS[0].name, EXERCISE_PRESETS[0]);
                           }
-                          className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            exercise === preset.name
-                              ? 'bg-slate-900 dark:bg-slate-800 border-slate-900 dark:border-slate-700 text-white'
-                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {preset.name}
-                        </button>
-                      ))}
-                    </div>
+                        }}
+                        className="text-[11px] font-semibold text-purple-600 dark:text-purple-400 hover:underline cursor-pointer"
+                      >
+                        Choose from Dropdown List
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Select exercise from dropdown
+                      </span>
+                    )}
                   </div>
+
+                  <select
+                    id="exercise-select"
+                    value={isCustomExercise ? '__CUSTOM__' : exercise}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__CUSTOM__') {
+                        setIsCustomExercise(true);
+                      } else {
+                        selectExerciseWithTemplate(val);
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    <optgroup label="Anterior Day (Monday + Thursday)">
+                      {EXERCISE_PRESETS.filter(
+                        (p) => p.splitDay === 'ANTERIOR DAY'
+                      ).map((preset) => (
+                        <option key={preset.name} value={preset.name}>
+                          {preset.name} ({preset.targetMuscle})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Posterior Day (Tuesday + Friday)">
+                      {EXERCISE_PRESETS.filter(
+                        (p) => p.splitDay === 'POSTERIOR DAY'
+                      ).map((preset) => (
+                        <option key={preset.name} value={preset.name}>
+                          {preset.name} ({preset.targetMuscle})
+                        </option>
+                      ))}
+                    </optgroup>
+                    {(customLoggedExercises.length > 0 ||
+                      (exercise.trim() &&
+                        !EXERCISE_PRESETS.some(
+                          (p) => p.name === exercise
+                        ) &&
+                        !customLoggedExercises.includes(exercise))) && (
+                      <optgroup label="Custom Exercises">
+                        {exercise.trim() &&
+                          !EXERCISE_PRESETS.some((p) => p.name === exercise) &&
+                          !customLoggedExercises.includes(exercise) && (
+                            <option value={exercise}>{exercise}</option>
+                          )}
+                        {customLoggedExercises.map((customName) => (
+                          <option key={customName} value={customName}>
+                            {customName}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <option value="__CUSTOM__">
+                      + Enter Custom Workout / Exercise...
+                    </option>
+                  </select>
+
+                  {isCustomExercise && (
+                    <div className="pt-1">
+                      <input
+                        id="exercise-input"
+                        type="text"
+                        value={exercise}
+                        onChange={(e) => setExercise(e.target.value)}
+                        placeholder="Type custom workout or exercise name..."
+                        maxLength={EXERCISE_MAX_LEN}
+                        required
+                        className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white dark:bg-slate-900 border border-purple-400 dark:border-purple-600 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* Category & Set Number Row */}
@@ -3299,16 +3332,64 @@ function GymTrackerContent() {
                                 <label className="block text-[10px] text-slate-500">
                                   Workout & Category
                                 </label>
-                                <input
-                                  type="text"
-                                  list="exercise-presets-datalist"
+                                <select
                                   value={editExercise}
-                                  onChange={(e) =>
-                                    setEditExercise(e.target.value)
-                                  }
-                                  maxLength={EXERCISE_MAX_LEN}
-                                  className="w-full px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
-                                />
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setEditExercise(val);
+                                    const matchedPreset = EXERCISE_PRESETS.find(
+                                      (p) => p.name === val
+                                    );
+                                    if (matchedPreset) {
+                                      setEditCategory(matchedPreset.category);
+                                    }
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md cursor-pointer"
+                                >
+                                  <optgroup label="Anterior Day">
+                                    {EXERCISE_PRESETS.filter(
+                                      (p) => p.splitDay === 'ANTERIOR DAY'
+                                    ).map((p) => (
+                                      <option key={p.name} value={p.name}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                  <optgroup label="Posterior Day">
+                                    {EXERCISE_PRESETS.filter(
+                                      (p) => p.splitDay === 'POSTERIOR DAY'
+                                    ).map((p) => (
+                                      <option key={p.name} value={p.name}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                  {(customLoggedExercises.length > 0 ||
+                                    (!EXERCISE_PRESETS.some(
+                                      (p) => p.name === editExercise
+                                    ) &&
+                                      !customLoggedExercises.includes(
+                                        editExercise
+                                      ))) && (
+                                    <optgroup label="Custom Exercises">
+                                      {!EXERCISE_PRESETS.some(
+                                        (p) => p.name === editExercise
+                                      ) &&
+                                        !customLoggedExercises.includes(
+                                          editExercise
+                                        ) && (
+                                          <option value={editExercise}>
+                                            {editExercise}
+                                          </option>
+                                        )}
+                                      {customLoggedExercises.map((cName) => (
+                                        <option key={cName} value={cName}>
+                                          {cName}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  )}
+                                </select>
                                 <div className="flex gap-1.5">
                                   <select
                                     value={editCategory}
@@ -3786,15 +3867,73 @@ function GymTrackerContent() {
                                     className="bg-purple-500/5 dark:bg-purple-500/10"
                                   >
                                     <td className="py-2.5 pr-2">
-                                      <input
-                                        type="text"
+                                      <select
                                         value={editExercise}
-                                        onChange={(e) =>
-                                          setEditExercise(e.target.value)
-                                        }
-                                        maxLength={EXERCISE_MAX_LEN}
-                                        className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded"
-                                      />
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setEditExercise(val);
+                                          const matchedPreset =
+                                            EXERCISE_PRESETS.find(
+                                              (p) => p.name === val
+                                            );
+                                          if (matchedPreset) {
+                                            setEditCategory(
+                                              matchedPreset.category
+                                            );
+                                          }
+                                        }}
+                                        className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded cursor-pointer"
+                                      >
+                                        <optgroup label="Anterior Day">
+                                          {EXERCISE_PRESETS.filter(
+                                            (p) => p.splitDay === 'ANTERIOR DAY'
+                                          ).map((p) => (
+                                            <option key={p.name} value={p.name}>
+                                              {p.name}
+                                            </option>
+                                          ))}
+                                        </optgroup>
+                                        <optgroup label="Posterior Day">
+                                          {EXERCISE_PRESETS.filter(
+                                            (p) =>
+                                              p.splitDay === 'POSTERIOR DAY'
+                                          ).map((p) => (
+                                            <option key={p.name} value={p.name}>
+                                              {p.name}
+                                            </option>
+                                          ))}
+                                        </optgroup>
+                                        {(customLoggedExercises.length > 0 ||
+                                          (!EXERCISE_PRESETS.some(
+                                            (p) => p.name === editExercise
+                                          ) &&
+                                            !customLoggedExercises.includes(
+                                              editExercise
+                                            ))) && (
+                                          <optgroup label="Custom Exercises">
+                                            {!EXERCISE_PRESETS.some(
+                                              (p) => p.name === editExercise
+                                            ) &&
+                                              !customLoggedExercises.includes(
+                                                editExercise
+                                              ) && (
+                                                <option value={editExercise}>
+                                                  {editExercise}
+                                                </option>
+                                              )}
+                                            {customLoggedExercises.map(
+                                              (cName) => (
+                                                <option
+                                                  key={cName}
+                                                  value={cName}
+                                                >
+                                                  {cName}
+                                                </option>
+                                              )
+                                            )}
+                                          </optgroup>
+                                        )}
+                                      </select>
                                     </td>
                                     <td className="py-2.5 px-2">
                                       <div className="flex items-center gap-1">
