@@ -2831,30 +2831,31 @@ function GymTrackerContent() {
                   )}
                 </div>
 
-                {/* Category & Set Number Row */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="category-select"
-                      className="text-xs font-medium text-slate-700 dark:text-slate-300"
-                    >
-                      Muscle Group
-                    </label>
-                    <select
-                      id="category-select"
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value as MuscleCategory)}
-                      className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
-                    >
-                      {CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                {/* Muscle Group */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="category-select"
+                    className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    Muscle Group
+                  </label>
+                  <select
+                    id="category-select"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as MuscleCategory)}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  <div className="space-y-1.5">
+                {/* Set Number — Clickable 1, 2, 3, 4, 5 Choices + Custom Input */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
                     <label
                       htmlFor="set-number-input"
                       className="text-xs font-medium text-slate-700 dark:text-slate-300"
@@ -2862,17 +2863,9 @@ function GymTrackerContent() {
                       Set Number
                     </label>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSetNumber((prev) =>
-                            String(Math.max(1, (Number(prev) || 1) - 1))
-                          )
-                        }
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                      >
-                        -
-                      </button>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Custom:
+                      </span>
                       <input
                         id="set-number-input"
                         type="number"
@@ -2881,25 +2874,34 @@ function GymTrackerContent() {
                         value={setNumber}
                         onChange={(e) => setSetNumber(e.target.value)}
                         required
-                        className="w-full min-h-[44px] px-2 py-2 text-center text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                        className="w-16 px-2 py-1 text-center text-xs font-mono font-semibold tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSetNumber((prev) =>
-                            String(Math.min(50, (Number(prev) || 1) + 1))
-                          )
-                        }
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                      >
-                        +
-                      </button>
                     </div>
+                  </div>
+                  <div className="grid grid-cols-5 gap-2">
+                    {[1, 2, 3, 4, 5].map((num) => {
+                      const isSelected = Number(setNumber) === num;
+                      return (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setSetNumber(String(num))}
+                          aria-pressed={isSelected}
+                          className={`min-h-[44px] rounded-lg border text-sm font-mono font-bold tabular-nums transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-purple-400 dark:hover:border-purple-600'
+                          }`}
+                        >
+                          {num}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* Number of Reps with Tactile Steppers */}
-                <div className="space-y-1.5">
+                {/* Number of Repetitions — Clickable 6, 8, 10, 12 Choices + Tactile Steppers */}
+                <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="reps-input"
@@ -2910,6 +2912,26 @@ function GymTrackerContent() {
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       1 – 1,000 reps
                     </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[6, 8, 10, 12].map((repChoice) => {
+                      const isSelected = Number(reps) === repChoice;
+                      return (
+                        <button
+                          key={repChoice}
+                          type="button"
+                          onClick={() => setReps(String(repChoice))}
+                          aria-pressed={isSelected}
+                          className={`min-h-[44px] rounded-lg border text-sm font-mono font-bold tabular-nums transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-purple-400 dark:hover:border-purple-600'
+                          }`}
+                        >
+                          {repChoice}
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
