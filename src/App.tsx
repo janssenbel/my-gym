@@ -293,6 +293,46 @@ function getOffsetIsoDate(daysOffset: number): string {
   return `${year}-${month}-${day}`;
 }
 
+function getScheduledSplitForDate(isoDate: string): {
+  splitDay: SplitDay | null;
+  weekdayName: string;
+  weekdayShort: string;
+  isScheduled: boolean;
+  defaultSplit: SplitDay;
+} {
+  const d = DATE_REGEX.test(isoDate)
+    ? new Date(`${isoDate}T12:00:00`)
+    : new Date();
+  const dayIdx = d.getDay(); // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
+  const weekdayName = d.toLocaleDateString('en-US', { weekday: 'long' });
+  const weekdayShort = d.toLocaleDateString('en-US', { weekday: 'short' });
+  if (dayIdx === 1 || dayIdx === 4) {
+    return {
+      splitDay: 'ANTERIOR DAY',
+      weekdayName,
+      weekdayShort,
+      isScheduled: true,
+      defaultSplit: 'ANTERIOR DAY',
+    };
+  }
+  if (dayIdx === 2 || dayIdx === 5) {
+    return {
+      splitDay: 'POSTERIOR DAY',
+      weekdayName,
+      weekdayShort,
+      isScheduled: true,
+      defaultSplit: 'POSTERIOR DAY',
+    };
+  }
+  return {
+    splitDay: null,
+    weekdayName,
+    weekdayShort,
+    isScheduled: false,
+    defaultSplit: 'ANTERIOR DAY',
+  };
+}
+
 function calculateEpley1RM(weight: number, reps: number): number {
   if (weight <= 0 || reps <= 0) return 0;
   if (reps === 1) return weight;
@@ -435,7 +475,13 @@ function GymTrackerContent() {
     }
   });
 
-  // Most recent logged workout entry (used as initial template for recording new sets)
+  // Today's scheduled split (Anterior: Mon+Thu, Posterior: Tue+Fri)
+  const todaySchedule = useMemo(
+    () => getScheduledSplitForDate(getTodayIsoDate()),
+    []
+  );
+
+  // Most recent logged workout entry matching today's scheduled split (or latest overall on rest days)
   const latestInitialWorkout = useMemo(() => {
     if (workouts.length === 0) return null;
     const sorted = [...workouts].sort((a, b) => {
@@ -447,21 +493,51 @@ function GymTrackerContent() {
       if (timeCmp !== 0) return timeCmp;
       return b.setNumber - a.setNumber;
     });
+    if (todaySchedule.splitDay) {
+      const splitExerciseSet = new Set(
+        EXERCISE_PRESETS.filter(
+          (p) => p.splitDay === todaySchedule.splitDay
+        ).map((p) => p.name.trim().toLowerCase())
+      );
+      const splitMatch = sorted.find(
+        (w) =>
+          splitExerciseSet.has(w.exercise.trim().toLowerCase()) ||
+          getScheduledSplitForDate(w.date).splitDay === todaySchedule.splitDay
+      );
+      if (splitMatch) return splitMatch;
+      return null;
+    }
     return sorted[0] || null;
-  }, [workouts]);
+  }, [workouts, todaySchedule]);
 
-  // Form state for logging a workout set (initialized from the most recent previous workout as template)
+  const initialScheduledPreset = useMemo(() => {
+    return (
+      EXERCISE_PRESETS.find(
+        (p) => p.splitDay === todaySchedule.defaultSplit
+      ) || EXERCISE_PRESETS[0]
+    );
+  }, [todaySchedule]);
+
+  // Form state for logging a workout set (initialized from the most recent previous workout matching today's schedule)
   const [exercise, setExercise] = useState<string>(() =>
-    latestInitialWorkout ? latestInitialWorkout.exercise : 'Flat press or pec fly'
+    latestInitialWorkout
+      ? latestInitialWorkout.exercise
+      : initialScheduledPreset.name
   );
   const [category, setCategory] = useState<MuscleCategory>(() =>
-    latestInitialWorkout ? latestInitialWorkout.category : 'Chest'
+    latestInitialWorkout
+      ? latestInitialWorkout.category
+      : initialScheduledPreset.category
   );
   const [reps, setReps] = useState<string>(() =>
-    latestInitialWorkout ? String(latestInitialWorkout.reps) : '8'
+    latestInitialWorkout
+      ? String(latestInitialWorkout.reps)
+      : String(initialScheduledPreset.defaultReps)
   );
   const [weight, setWeight] = useState<string>(() =>
-    latestInitialWorkout ? String(latestInitialWorkout.weight) : '80'
+    latestInitialWorkout
+      ? String(latestInitialWorkout.weight)
+      : String(initialScheduledPreset.defaultWeightKg)
   );
   const [unit, setUnit] = useState<WeightUnit>(() =>
     latestInitialWorkout ? latestInitialWorkout.unit : defaultUnit
@@ -471,7 +547,8 @@ function GymTrackerContent() {
   const [notes, setNotes] = useState<string>(() =>
     latestInitialWorkout ? latestInitialWorkout.notes : ''
   );
-  const [quickSplitTab, setQuickSplitTab] = useState<SplitDay>('ANTERIOR DAY');
+  const [templateSplitOverride, setTemplateSplitOverride] =
+    useState<SplitDay | null>(null);
   const [isCustomExercise, setIsCustomExercise] = useState<boolean>(false);
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
@@ -623,9 +700,52 @@ function GymTrackerContent() {
     return findLatestWorkoutForExercise(exercise, workouts);
   }, [exercise, workouts]);
 
-  // Distinct most recent workouts across history for 1-tap template loading
-  const recentDistinctWorkoutTemplates = useMemo(() => {
-    const sorted = [...workouts].sort((a, b) => {
+  // Schedule info for the currently selected training date (defaults to today)
+  const dateSchedule = useMemo(() => getScheduledSplitForDate(date), [date]);
+
+  // Automatically follow the schedule whenever the user changes the selected training date
+  useEffect(() => {
+    setTemplateSplitOverride(null);
+  }, [date]);
+
+  const activeTemplateSplit: SplitDay =
+    templateSplitOverride ?? dateSchedule.defaultSplit;
+
+  // Previous workout data filtered by the active scheduled split (Anterior Day vs Posterior Day)
+  const scheduledSplitTemplateData = useMemo(() => {
+    const splitPresets = EXERCISE_PRESETS.filter(
+      (p) => p.splitDay === activeTemplateSplit
+    );
+    const otherPresetNames = new Set(
+      EXERCISE_PRESETS.filter(
+        (p) => p.splitDay !== activeTemplateSplit
+      ).map((p) => p.name.trim().toLowerCase())
+    );
+
+    const loggedTemplates: Array<{
+      entry: WorkoutEntry;
+      targetMuscle?: string;
+    }> = [];
+    const unloggedPresets: ExercisePreset[] = [];
+    const includedExerciseKeys = new Set<string>();
+
+    // Check every preset exercise belonging to this split for its latest previous logged data
+    for (const preset of splitPresets) {
+      const key = preset.name.trim().toLowerCase();
+      const latestMatch = findLatestWorkoutForExercise(preset.name, workouts);
+      if (latestMatch) {
+        loggedTemplates.push({
+          entry: latestMatch,
+          targetMuscle: preset.targetMuscle,
+        });
+        includedExerciseKeys.add(key);
+      } else {
+        unloggedPresets.push(preset);
+      }
+    }
+
+    // Also include any custom exercises previously logged on this split's schedule days
+    const sortedWorkouts = [...workouts].sort((a, b) => {
       const dateCmp = b.date.localeCompare(a.date);
       if (dateCmp !== 0) return dateCmp;
       if (b.setNumber !== a.setNumber) return b.setNumber - a.setNumber;
@@ -633,17 +753,31 @@ function GymTrackerContent() {
       const timeB = b.updatedAt || b.createdAt || '';
       return timeB.localeCompare(timeA);
     });
-    const seen = new Set<string>();
-    const distinct: WorkoutEntry[] = [];
-    for (const item of sorted) {
+
+    for (const item of sortedWorkouts) {
       const key = item.exercise.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      distinct.push(item);
-      if (distinct.length >= 6) break;
+      if (!key || includedExerciseKeys.has(key) || otherPresetNames.has(key)) {
+        continue;
+      }
+      if (getScheduledSplitForDate(item.date).splitDay === activeTemplateSplit) {
+        loggedTemplates.push({ entry: item });
+        includedExerciseKeys.add(key);
+      }
     }
-    return distinct;
-  }, [workouts]);
+
+    const lastSessionDateForSplit =
+      loggedTemplates.length > 0
+        ? loggedTemplates
+            .map((t) => t.entry.date)
+            .sort((a, b) => b.localeCompare(a))[0]
+        : null;
+
+    return {
+      loggedTemplates,
+      unloggedPresets,
+      lastSessionDateForSplit,
+    };
+  }, [workouts, activeTemplateSplit]);
 
   // Apply a previous workout entry's details as the template for a new set
   const applyPreviousWorkoutAsTemplate = (entry: WorkoutEntry) => {
@@ -2654,14 +2788,80 @@ function GymTrackerContent() {
               </div>
 
               <form onSubmit={handleLogSet} className="space-y-4">
-                {/* Previous Workouts Template Selector & Active Template Banner */}
-                {!formEditingId && workouts.length > 0 && (
-                  <div className="p-3 bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-800/60 rounded-xl space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-purple-900 dark:text-purple-200">
-                        Previous Workout Templates
-                      </span>
-                      {previousTemplateForCurrentExercise && (
+                {/* Previous Workouts Template Selector (Scheduled by Anterior / Posterior Day) */}
+                {!formEditingId && (
+                  <div className="p-3.5 bg-purple-50/80 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-800/60 rounded-xl space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-purple-900 dark:text-purple-200">
+                            Previous Workout Templates
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-gradient-to-r from-purple-600 to-violet-600 text-white">
+                            {activeTemplateSplit === 'ANTERIOR DAY'
+                              ? 'Anterior Day'
+                              : 'Posterior Day'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          {date === getTodayIsoDate() ? 'Today' : date} (
+                          {dateSchedule.weekdayShort}) ·{' '}
+                          {dateSchedule.splitDay === 'ANTERIOR DAY'
+                            ? 'Scheduled Anterior Day (Mon + Thu)'
+                            : dateSchedule.splitDay === 'POSTERIOR DAY'
+                            ? 'Scheduled Posterior Day (Tue + Fri)'
+                            : 'Rest Day · Choose Anterior or Posterior'}
+                          {scheduledSplitTemplateData.lastSessionDateForSplit && (
+                            <span className="font-mono tabular-nums text-purple-700 dark:text-purple-300">
+                              {' '}
+                              · Last logged:{' '}
+                              {scheduledSplitTemplateData.lastSessionDateForSplit}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      {/* Manual Anterior / Posterior Switcher */}
+                      <div className="inline-flex items-center p-0.5 bg-white dark:bg-slate-900 border border-purple-200 dark:border-slate-700 rounded-lg shrink-0">
+                        {(
+                          [
+                            { id: 'ANTERIOR DAY', label: 'Anterior' },
+                            { id: 'POSTERIOR DAY', label: 'Posterior' },
+                          ] as const
+                        ).map((splitOpt) => {
+                          const isActive = activeTemplateSplit === splitOpt.id;
+                          return (
+                            <button
+                              key={splitOpt.id}
+                              type="button"
+                              onClick={() => setTemplateSplitOverride(splitOpt.id)}
+                              className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-purple-700 dark:hover:text-purple-300'
+                              }`}
+                            >
+                              {splitOpt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {previousTemplateForCurrentExercise && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-purple-200/70 dark:border-purple-800/50 text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                        <span>
+                          Active:{' '}
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {previousTemplateForCurrentExercise.exercise}
+                          </span>{' '}
+                          ({previousTemplateForCurrentExercise.date}) —{' '}
+                          <span className="font-semibold text-purple-700 dark:text-purple-300">
+                            {previousTemplateForCurrentExercise.weight}{' '}
+                            {previousTemplateForCurrentExercise.unit} ×{' '}
+                            {previousTemplateForCurrentExercise.reps} reps
+                          </span>
+                        </span>
                         <button
                           type="button"
                           onClick={() =>
@@ -2669,65 +2869,153 @@ function GymTrackerContent() {
                               previousTemplateForCurrentExercise
                             )
                           }
-                          className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer"
+                          className="font-sans font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer shrink-0"
                         >
-                          Re-apply last ({previousTemplateForCurrentExercise.weight}{' '}
-                          {previousTemplateForCurrentExercise.unit} ×{' '}
-                          {previousTemplateForCurrentExercise.reps})
+                          Re-apply
                         </button>
-                      )}
-                    </div>
-
-                    {previousTemplateForCurrentExercise && (
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-                        Using previous{' '}
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          {previousTemplateForCurrentExercise.exercise}
-                        </span>{' '}
-                        ({previousTemplateForCurrentExercise.date}):{' '}
-                        <span className="font-semibold text-purple-700 dark:text-purple-300">
-                          {previousTemplateForCurrentExercise.weight}{' '}
-                          {previousTemplateForCurrentExercise.unit} ×{' '}
-                          {previousTemplateForCurrentExercise.reps} reps
-                        </span>
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {recentDistinctWorkoutTemplates.map((prevEntry) => {
-                        const isCurrentExercise =
-                          prevEntry.exercise.trim().toLowerCase() ===
-                          exercise.trim().toLowerCase();
-                        return (
-                          <button
-                            key={prevEntry.id}
-                            type="button"
-                            onClick={() =>
-                              applyPreviousWorkoutAsTemplate(prevEntry)
+                    {/* Previous Recorded Data for Today's Scheduled Split */}
+                    {scheduledSplitTemplateData.loggedTemplates.length > 0 ? (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-purple-900/80 dark:text-purple-200/80">
+                          Previous{' '}
+                          {activeTemplateSplit === 'ANTERIOR DAY'
+                            ? 'Anterior Day'
+                            : 'Posterior Day'}{' '}
+                          Data (Tap to Load Template)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {scheduledSplitTemplateData.loggedTemplates.map(
+                            ({ entry: prevEntry, targetMuscle }) => {
+                              const isCurrentExercise =
+                                prevEntry.exercise.trim().toLowerCase() ===
+                                exercise.trim().toLowerCase();
+                              return (
+                                <button
+                                  key={prevEntry.id}
+                                  type="button"
+                                  onClick={() =>
+                                    applyPreviousWorkoutAsTemplate(prevEntry)
+                                  }
+                                  className={`px-2.5 py-2 text-left rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                    isCurrentExercise
+                                      ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white shadow-xs'
+                                      : 'bg-white dark:bg-slate-900 border-purple-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:border-purple-500'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold truncate">
+                                      {prevEntry.exercise}
+                                    </div>
+                                    <div
+                                      className={`text-[10px] truncate ${
+                                        isCurrentExercise
+                                          ? 'text-purple-100'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {targetMuscle
+                                        ? `${targetMuscle} · `
+                                        : ''}
+                                      <span className="font-mono tabular-nums">
+                                        {prevEntry.date}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div
+                                    className={`text-right shrink-0 font-mono tabular-nums ${
+                                      isCurrentExercise
+                                        ? 'text-white'
+                                        : 'text-purple-700 dark:text-purple-300'
+                                    }`}
+                                  >
+                                    <div className="text-xs font-bold leading-tight">
+                                      {prevEntry.weight} {prevEntry.unit}
+                                    </div>
+                                    <div
+                                      className={`text-[10px] leading-tight ${
+                                        isCurrentExercise
+                                          ? 'text-purple-100'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {prevEntry.reps} reps · Set #{prevEntry.setNumber}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
                             }
-                            className={`px-2.5 py-1 text-[11px] rounded-lg border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                              isCurrentExercise
-                                ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white font-semibold'
-                                : 'bg-white dark:bg-slate-900 border-purple-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-purple-500'
-                            }`}
-                          >
-                            <span className="truncate max-w-[140px]">
-                              {prevEntry.exercise}
-                            </span>
-                            <span
-                              className={`font-mono tabular-nums text-[10px] ${
-                                isCurrentExercise
-                                  ? 'text-purple-100'
-                                  : 'text-purple-600 dark:text-purple-400'
-                              }`}
-                            >
-                              {prevEntry.weight}
-                              {prevEntry.unit}×{prevEntry.reps}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                        No previous{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {activeTemplateSplit === 'ANTERIOR DAY'
+                            ? 'Anterior Day'
+                            : 'Posterior Day'}
+                        </strong>{' '}
+                        workouts recorded yet. Tap an exercise below to start with its preset defaults:
+                      </div>
+                    )}
+
+                    {/* Remaining Presets in Active Split Not Yet Logged */}
+                    {scheduledSplitTemplateData.unloggedPresets.length > 0 && (
+                      <div className="space-y-1 pt-0.5">
+                        {scheduledSplitTemplateData.loggedTemplates.length > 0 && (
+                          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            Not yet logged for{' '}
+                            {activeTemplateSplit === 'ANTERIOR DAY'
+                              ? 'Anterior Day'
+                              : 'Posterior Day'}{' '}
+                            (Preset defaults):
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                          {scheduledSplitTemplateData.unloggedPresets.map(
+                            (preset) => {
+                              const isCurrentExercise =
+                                preset.name.trim().toLowerCase() ===
+                                exercise.trim().toLowerCase();
+                              return (
+                                <button
+                                  key={preset.name}
+                                  type="button"
+                                  onClick={() =>
+                                    selectExerciseWithTemplate(
+                                      preset.name,
+                                      preset
+                                    )
+                                  }
+                                  className={`px-2 py-1 text-[11px] rounded-md border transition-colors cursor-pointer flex items-center gap-1 ${
+                                    isCurrentExercise
+                                      ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white font-semibold'
+                                      : 'bg-white/80 dark:bg-slate-900/70 border-purple-200/70 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-purple-400'
+                                  }`}
+                                >
+                                  <span className="truncate max-w-[160px]">
+                                    {preset.name}
+                                  </span>
+                                  <span
+                                    className={`font-mono tabular-nums text-[10px] ${
+                                      isCurrentExercise
+                                        ? 'text-purple-100'
+                                        : 'text-slate-400 dark:text-slate-500'
+                                    }`}
+                                  >
+                                    {preset.defaultWeightKg}
+                                    {defaultUnit}×{preset.defaultReps}
+                                  </span>
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
