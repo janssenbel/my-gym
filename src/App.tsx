@@ -17,9 +17,24 @@ import {
   Smartphone,
   Lock,
   Unlock,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Flame,
+  Wind,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './usePWAInstall';
+import {
+  SPLIT_ROUTINES,
+  getMainExerciseFormGuide,
+  type ExerciseDiagramKey,
+  type RoutineExerciseItem,
+} from './data/workoutGuides';
+import {
+  ExerciseDiagram,
+  GuideSheetImage,
+} from './components/ExerciseDiagram';
 
 export type MuscleCategory =
   | 'Chest'
@@ -359,6 +374,35 @@ type ActiveSection =
 
 const WORKOUTS_STORAGE_KEY = 'ironledger_workouts_v1';
 const CREATINE_STORAGE_KEY = 'ironledger_creatine_v1';
+const ROUTINE_CHECKS_STORAGE_KEY = 'ironledger_routine_checks_v1';
+
+function loadStoredRoutineChecks(): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(ROUTINE_CHECKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (DATE_REGEX.test(k) && Array.isArray(v)) {
+        clean[k] = v.map((item) => String(item));
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredRoutineChecks(data: Record<string, string[]>): void {
+  try {
+    localStorage.setItem(ROUTINE_CHECKS_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 function loadStoredWorkouts(): WorkoutEntry[] {
   try {
@@ -550,6 +594,74 @@ function GymTrackerContent() {
   const [templateSplitOverride, setTemplateSplitOverride] =
     useState<SplitDay | null>(null);
   const [isCustomExercise, setIsCustomExercise] = useState<boolean>(false);
+
+  // Pre-workout warm-up & post-workout cooldown completion checks persisted per date
+  const [routineChecksByDate, setRoutineChecksByDate] = useState<
+    Record<string, string[]>
+  >(() => loadStoredRoutineChecks());
+  const [showFormHowTo, setShowFormHowTo] = useState<boolean>(true);
+  const [logRoutineTab, setLogRoutineTab] = useState<
+    'none' | 'warmup' | 'cooldown'
+  >('none');
+  const [librarySplitView, setLibrarySplitView] = useState<SplitDay>(
+    () => todaySchedule.defaultSplit
+  );
+  const [activeGuideModal, setActiveGuideModal] = useState<{
+    title: string;
+    subtitle: string;
+    badge: string;
+    diagramKey: ExerciseDiagramKey;
+    equipmentOrDuration: string;
+    steps: [string, string, string];
+    tip: string;
+    presetToLog?: ExercisePreset;
+  } | null>(null);
+
+  useEffect(() => {
+    saveStoredRoutineChecks(routineChecksByDate);
+  }, [routineChecksByDate]);
+
+  const toggleRoutineExerciseCheck = (targetDate: string, itemId: string) => {
+    setRoutineChecksByDate((prev) => {
+      const current = prev[targetDate] || [];
+      const exists = current.includes(itemId);
+      const nextList = exists
+        ? current.filter((id) => id !== itemId)
+        : [...current, itemId];
+      return { ...prev, [targetDate]: nextList };
+    });
+  };
+
+  const openRoutineItemModal = (
+    item: RoutineExerciseItem,
+    phaseLabel: 'Pre-Workout Warm-up' | 'Post-Workout Cooldown'
+  ) => {
+    setActiveGuideModal({
+      title: item.name,
+      subtitle: item.targetArea,
+      badge: phaseLabel,
+      diagramKey: item.diagramKey,
+      equipmentOrDuration: `Target: ${item.durationOrReps}`,
+      steps: item.steps,
+      tip: item.tip,
+    });
+  };
+
+  const openPresetGuideModal = (preset: ExercisePreset) => {
+    const guide = getMainExerciseFormGuide(preset.name);
+    if (!guide) return;
+    setActiveGuideModal({
+      title: preset.name,
+      subtitle: `${preset.targetMuscle} · ${preset.splitDay} (${preset.schedule})`,
+      badge: preset.category,
+      diagramKey: guide.diagramKey,
+      equipmentOrDuration: `Equipment: ${guide.equipment}`,
+      steps: guide.steps,
+      tip: guide.proTip,
+      presetToLog: preset,
+    });
+  };
+
   const [formFeedback, setFormFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -2381,6 +2493,101 @@ function GymTrackerContent() {
           </div>
         )}
 
+        {/* Exercise & Stretch Illustrated Form Guide Modal */}
+        {activeGuideModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+            onClick={() => setActiveGuideModal(null)}
+          >
+            <div
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-purple-600 dark:text-purple-400">
+                    {activeGuideModal.badge}
+                  </div>
+                  <h3 className="text-lg font-bold font-display text-slate-900 dark:text-white leading-snug">
+                    {activeGuideModal.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {activeGuideModal.subtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveGuideModal(null)}
+                  aria-label="Close form guide"
+                  className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Bespoke Movement Diagram */}
+              <ExerciseDiagram
+                diagramKey={activeGuideModal.diagramKey}
+                title={activeGuideModal.title}
+              />
+
+              <div className="text-xs font-medium text-purple-800 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200/80 dark:border-purple-900/60 rounded-lg px-3 py-2">
+                {activeGuideModal.equipmentOrDuration}
+              </div>
+
+              {/* Step-by-step How to Perform */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  How to Perform
+                </div>
+                <ol className="space-y-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {activeGuideModal.steps.map((step, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-gradient-to-r from-purple-600 to-violet-600 text-white text-[11px] font-mono font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        {idx + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              {/* Form Tip */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                <strong className="text-slate-900 dark:text-white">
+                  Form Cue:{' '}
+                </strong>
+                {activeGuideModal.tip}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                {activeGuideModal.presetToLog && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetPreset = activeGuideModal.presetToLog;
+                      setActiveGuideModal(null);
+                      if (targetPreset) applyPresetToForm(targetPreset);
+                    }}
+                    className="w-full py-2.5 px-4 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 transition-colors cursor-pointer"
+                  >
+                    Log This Exercise
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveGuideModal(null)}
+                  className={`${
+                    activeGuideModal.presetToLog ? 'px-5' : 'w-full'
+                  } py-2.5 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer`}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* SECTION 0: DEDICATED SUMMARY TAB (30-Day Workout Calendar & Workout Days by Month) */}
         {activeSection === 'summary' && (
           <div className="space-y-8">
@@ -2699,7 +2906,270 @@ function GymTrackerContent() {
 
         {/* SECTION 1: WORKOUT LOGGER / EDITOR & LEDGER TABLE */}
         {activeSection === 'log' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="space-y-6">
+            {/* Compact Pre-Workout Warm-up & Post-Workout Cooldown Routine Bar for Today's Scheduled Split */}
+            {(() => {
+              const routine = SPLIT_ROUTINES[activeTemplateSplit];
+              const checkedIds = routineChecksByDate[date] || [];
+              const warmupDoneCount = routine.warmupExercises.filter((ex) =>
+                checkedIds.includes(ex.id)
+              ).length;
+              const cooldownDoneCount = routine.cooldownExercises.filter((ex) =>
+                checkedIds.includes(ex.id)
+              ).length;
+
+              return (
+                <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold font-display text-slate-900 dark:text-white">
+                          {routine.numberLabel} Warm-up & Cooldown
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {routine.schedule} · {date}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Focus: {routine.focus}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLogRoutineTab((prev) =>
+                            prev === 'warmup' ? 'none' : 'warmup'
+                          )
+                        }
+                        className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                          logRoutineTab === 'warmup'
+                            ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white'
+                            : 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-200 hover:border-purple-400'
+                        }`}
+                      >
+                        <Flame className="w-3.5 h-3.5" />
+                        <span>
+                          Pre-Workout ({warmupDoneCount}/
+                          {routine.warmupExercises.length})
+                        </span>
+                        {logRoutineTab === 'warmup' ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLogRoutineTab((prev) =>
+                            prev === 'cooldown' ? 'none' : 'cooldown'
+                          )
+                        }
+                        className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                          logRoutineTab === 'cooldown'
+                            ? 'bg-gradient-to-r from-purple-600 to-violet-600 border-purple-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-purple-400'
+                        }`}
+                      >
+                        <Wind className="w-3.5 h-3.5" />
+                        <span>
+                          Post-Workout ({cooldownDoneCount}/
+                          {routine.cooldownExercises.length})
+                        </span>
+                        {logRoutineTab === 'cooldown' ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLibrarySplitView(activeTemplateSplit);
+                          setActiveSection('library');
+                        }}
+                        className="min-h-[40px] px-3 py-2 text-xs font-medium text-purple-700 dark:text-purple-300 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Full Guide</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {logRoutineTab === 'warmup' && (
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                      <div className="lg:col-span-5 space-y-3">
+                        <GuideSheetImage
+                          src={routine.warmupImage}
+                          alt={routine.warmupImageAlt}
+                          caption={routine.warmupTitle}
+                        />
+                        <div className="p-3 rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/70 dark:border-purple-900/50 space-y-1.5">
+                          <div className="text-xs font-semibold text-purple-900 dark:text-purple-200">
+                            Additional preparation
+                          </div>
+                          <ul className="list-disc list-inside space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                            {routine.additionalPreparation.map((prep, i) => (
+                              <li key={i}>{prep}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-7 divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        {routine.warmupExercises.map((item) => {
+                          const isChecked = checkedIds.includes(item.id);
+                          return (
+                            <div
+                              key={item.id}
+                              className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                isChecked
+                                  ? 'bg-emerald-50/60 dark:bg-emerald-950/20'
+                                  : 'bg-white dark:bg-slate-950'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleRoutineExerciseCheck(date, item.id)
+                                }
+                                className="flex items-center gap-3 min-w-0 text-left flex-1 cursor-pointer"
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                    isChecked
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3.5 h-3.5" />}
+                                </span>
+                                <div className="min-w-0">
+                                  <div
+                                    className={`text-sm font-medium ${
+                                      isChecked
+                                        ? 'line-through text-slate-400 dark:text-slate-500'
+                                        : 'text-slate-900 dark:text-white'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {item.targetArea}
+                                  </div>
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {item.durationOrReps}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openRoutineItemModal(
+                                      item,
+                                      'Pre-Workout Warm-up'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-600 hover:text-white rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  How-To
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {logRoutineTab === 'cooldown' && (
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                      <div className="lg:col-span-5">
+                        <GuideSheetImage
+                          src={routine.cooldownImage}
+                          alt={routine.cooldownImageAlt}
+                          caption={routine.cooldownTitle}
+                        />
+                      </div>
+
+                      <div className="lg:col-span-7 divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        {routine.cooldownExercises.map((item) => {
+                          const isChecked = checkedIds.includes(item.id);
+                          return (
+                            <div
+                              key={item.id}
+                              className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                isChecked
+                                  ? 'bg-emerald-50/60 dark:bg-emerald-950/20'
+                                  : 'bg-white dark:bg-slate-950'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleRoutineExerciseCheck(date, item.id)
+                                }
+                                className="flex items-center gap-3 min-w-0 text-left flex-1 cursor-pointer"
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                    isChecked
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3.5 h-3.5" />}
+                                </span>
+                                <div className="min-w-0">
+                                  <div
+                                    className={`text-sm font-medium ${
+                                      isChecked
+                                        ? 'line-through text-slate-400 dark:text-slate-500'
+                                        : 'text-slate-900 dark:text-white'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {item.targetArea}
+                                  </div>
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {item.durationOrReps}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openRoutineItemModal(
+                                      item,
+                                      'Post-Workout Cooldown'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-600 hover:text-white rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  How-To
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Left Column (5 cols): Tactile Set Recorder & Editor Form */}
             <section
               className={`lg:col-span-5 bg-white dark:bg-slate-900 border rounded-xl p-6 space-y-5 transition-colors ${
@@ -3117,6 +3587,82 @@ function GymTrackerContent() {
                       />
                     </div>
                   )}
+
+                  {/* Inline Exercise Illustration & How-To Guide for Selected Workout */}
+                  {(() => {
+                    const activeFormGuide = getMainExerciseFormGuide(exercise);
+                    const matchedPreset = EXERCISE_PRESETS.find(
+                      (p) =>
+                        p.name.trim().toLowerCase() ===
+                        exercise.trim().toLowerCase()
+                    );
+                    if (!activeFormGuide || isCustomExercise) return null;
+
+                    return (
+                      <div className="mt-2 rounded-xl border border-purple-200/80 dark:border-purple-900/60 bg-purple-50/40 dark:bg-purple-950/20 p-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowFormHowTo((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-900 dark:text-purple-200 cursor-pointer"
+                          >
+                            <BookOpen className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                            <span>How to Do: {exercise}</span>
+                            {showFormHowTo ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          {matchedPreset && (
+                            <button
+                              type="button"
+                              onClick={() => openPresetGuideModal(matchedPreset)}
+                              className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 hover:underline cursor-pointer shrink-0"
+                            >
+                              Enlarge Guide
+                            </button>
+                          )}
+                        </div>
+
+                        {showFormHowTo && (
+                          <div className="flex flex-col sm:flex-row items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (matchedPreset) {
+                                  openPresetGuideModal(matchedPreset);
+                                }
+                              }}
+                              className="cursor-pointer shrink-0 w-full sm:w-auto"
+                              title="Tap to enlarge exercise diagram"
+                            >
+                              <ExerciseDiagram
+                                diagramKey={activeFormGuide.diagramKey}
+                                title={exercise}
+                                compact
+                                className="w-full sm:w-32 h-28 sm:h-24"
+                              />
+                            </button>
+                            <div className="space-y-1.5 min-w-0 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                              <div className="font-semibold text-slate-900 dark:text-white">
+                                {matchedPreset?.targetMuscle} ·{' '}
+                                <span className="font-normal text-slate-500 dark:text-slate-400">
+                                  {activeFormGuide.equipment}
+                                </span>
+                              </div>
+                              <ol className="list-decimal list-inside space-y-0.5">
+                                {activeFormGuide.steps.map((step, i) => (
+                                  <li key={i}>{step}</li>
+                                ))}
+                              </ol>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Muscle Group */}
@@ -3995,6 +4541,7 @@ function GymTrackerContent() {
                 </div>
               )}
             </section>
+            </div>
           </div>
         )}
 
@@ -4515,112 +5062,417 @@ function GymTrackerContent() {
           </section>
         )}
 
-        {/* SECTION 4: EXERCISE PRESET LIBRARY (ANTERIOR DAY & POSTERIOR DAY SPLIT) */}
+        {/* SECTION 4: EXERCISE PRESETS, ILLUSTRATIONS, WARM-UP & COOLDOWN GUIDES */}
         {activeSection === 'library' && (
           <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold font-display text-slate-900 dark:text-white">
-                  Anterior & Posterior Split Workout Presets
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Select any movement from Anterior Day (Monday + Thursday) or Posterior Day (Tuesday + Friday) to load it into the Workout Logger.
-                </p>
-              </div>
-              <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                1-2 sets each · 6-8 reps, 10 max
-              </div>
-            </div>
+            {(() => {
+              const activeRoutine = SPLIT_ROUTINES[librarySplitView];
+              const splitPresets = EXERCISE_PRESETS.filter(
+                (p) => p.splitDay === librarySplitView
+              );
+              const todayKey = getTodayIsoDate();
+              const checkedIds = routineChecksByDate[todayKey] || [];
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-              {(
-                [
-                  {
-                    splitDay: 'ANTERIOR DAY' as SplitDay,
-                    schedule: 'Monday + Thursday',
-                  },
-                  {
-                    splitDay: 'POSTERIOR DAY' as SplitDay,
-                    schedule: 'Tuesday + Friday',
-                  },
-                ] as const
-              ).map((dayGroup) => {
-                const dayPresets = EXERCISE_PRESETS.filter(
-                  (p) => p.splitDay === dayGroup.splitDay
-                );
-                return (
-                  <div
-                    key={dayGroup.splitDay}
-                    className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
-                  >
-                    {/* Split Day Header matching the reference split chart */}
-                    <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-                      <div>
-                        <h3 className="text-2xl font-extrabold tracking-tight font-display text-purple-600 dark:text-purple-400">
-                          {dayGroup.splitDay}
-                        </h3>
-                        <p className="text-sm font-medium text-slate-600 dark:text-slate-300 mt-0.5">
-                          {dayGroup.schedule}
+              return (
+                <>
+                  {/* Top Header & Split Switcher */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <h2 className="text-xl font-bold font-display text-slate-900 dark:text-white">
+                          {activeRoutine.numberLabel}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold text-purple-700 dark:text-purple-400">
+                            {activeRoutine.schedule}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>1–2 sets each · 6–8 reps, 10 max</span>
+                        </div>
+                        <p className="text-sm text-slate-600 dark:text-slate-300 pt-0.5">
+                          <strong className="text-slate-900 dark:text-white">
+                            Focus:
+                          </strong>{' '}
+                          {activeRoutine.focus}
                         </p>
                       </div>
-                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0 pt-1">
-                        {dayPresets.length} movements
+
+                      {/* Interactive Split Selector */}
+                      <div className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shrink-0 self-start">
+                        {(
+                          [
+                            {
+                              id: 'ANTERIOR DAY' as SplitDay,
+                              label: '1. Anterior Day (Mon + Thu)',
+                            },
+                            {
+                              id: 'POSTERIOR DAY' as SplitDay,
+                              label: '2. Posterior Day (Tue + Fri)',
+                            },
+                          ] as const
+                        ).map((tab) => {
+                          const isSelected = librarySplitView === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setLibrarySplitView(tab.id)}
+                              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* PHASE 1: PRE-WORKOUT WARM-UP */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                      <div className="flex items-center gap-2">
+                        <Flame className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
+                        <h3 className="text-lg font-bold font-display text-slate-900 dark:text-white">
+                          {activeRoutine.warmupTitle}
+                        </h3>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {
+                          activeRoutine.warmupExercises.filter((e) =>
+                            checkedIds.includes(e.id)
+                          ).length
+                        }
+                        /{activeRoutine.warmupExercises.length} done today
                       </span>
                     </div>
 
-                    {/* Exercise Rows */}
-                    <div className="divide-y divide-slate-200 dark:divide-slate-800/90">
-                      {dayPresets.map((preset) => (
-                        <div
-                          key={preset.name}
-                          className="py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="text-base font-bold font-display text-slate-900 dark:text-white leading-snug">
-                              {preset.name}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="font-semibold text-purple-600 dark:text-purple-400">
-                                {preset.targetMuscle}
-                              </span>
-                              <span
-                                aria-hidden="true"
-                                className="text-slate-400 dark:text-slate-600"
-                              >
-                                ·
-                              </span>
-                              <span className="text-slate-500 dark:text-slate-400">
-                                {preset.category}
-                              </span>
-                            </div>
-                          </div>
+                    {/* Generated Pre-Workout Visual Strip */}
+                    <GuideSheetImage
+                      src={activeRoutine.warmupImage}
+                      alt={activeRoutine.warmupImageAlt}
+                    />
 
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            {preset.optional && (
-                              <span className="px-2 py-0.5 text-[10px] font-extrabold tracking-wider uppercase bg-orange-500 text-slate-950 rounded">
-                                OPTIONAL
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => applyPresetToForm(preset)}
-                              className="px-3 py-1.5 text-xs font-semibold bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-purple-600 hover:border-purple-600 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-                            >
-                              Log Exercise
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                    {/* Warm-up Table with Interactive Checkboxes & Per-Exercise Diagrams */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <th className="py-2.5 pr-3">Exercise</th>
+                            <th className="py-2.5 px-3 text-right">
+                              Duration / Reps
+                            </th>
+                            <th className="py-2.5 pl-3 text-right">
+                              Illustration
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                          {activeRoutine.warmupExercises.map((item) => {
+                            const isChecked = checkedIds.includes(item.id);
+                            return (
+                              <tr
+                                key={item.id}
+                                className="hover:bg-purple-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                <td className="py-3 pr-3">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleRoutineExerciseCheck(
+                                        todayKey,
+                                        item.id
+                                      )
+                                    }
+                                    className="flex items-center gap-3 text-left cursor-pointer"
+                                  >
+                                    <span
+                                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                        isChecked
+                                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950'
+                                      }`}
+                                    >
+                                      {isChecked && (
+                                        <Check className="w-3.5 h-3.5" />
+                                      )}
+                                    </span>
+                                    <div>
+                                      <div
+                                        className={`text-sm font-semibold ${
+                                          isChecked
+                                            ? 'line-through text-slate-400 dark:text-slate-500'
+                                            : 'text-slate-900 dark:text-white'
+                                        }`}
+                                      >
+                                        {item.name}
+                                      </div>
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                                        {item.targetArea}
+                                      </div>
+                                    </div>
+                                  </button>
+                                </td>
+                                <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                  {item.durationOrReps}
+                                </td>
+                                <td className="py-3 pl-3 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openRoutineItemModal(
+                                        item,
+                                        'Pre-Workout Warm-up'
+                                      )
+                                    }
+                                    className="px-3 py-1.5 text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 border border-purple-200/80 dark:border-purple-900/60 hover:bg-purple-600 hover:text-white rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    How to Do
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
 
-                    {/* Footer prescription */}
-                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
-                      1-2 sets each · 6-8 reps, 10 max
+                    {/* Additional Preparation */}
+                    <div className="p-4 rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/70 dark:border-purple-900/50 space-y-2">
+                      <div className="text-sm font-bold font-display text-purple-950 dark:text-purple-200">
+                        Additional preparation:
+                      </div>
+                      <ul className="list-disc list-inside space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                        {activeRoutine.additionalPreparation.map((prep, idx) => (
+                          <li key={idx}>{prep}</li>
+                        ))}
+                      </ul>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* PHASE 2: MAIN WORKOUT MOVEMENTS WITH INDIVIDUAL ILLUSTRATIONS */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                      <div className="flex items-center gap-2">
+                        <Dumbbell className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
+                        <h3 className="text-lg font-bold font-display text-slate-900 dark:text-white">
+                          Main Workout Exercises ({splitPresets.length}{' '}
+                          movements)
+                        </h3>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        1–2 sets each · 6–8 reps, 10 max
+                      </span>
+                    </div>
+
+                    {/* Generated Main Lifts Visual Strip */}
+                    <GuideSheetImage
+                      src={activeRoutine.mainLiftsImage}
+                      alt={activeRoutine.mainLiftsImageAlt}
+                    />
+
+                    {/* Per-Exercise Illustrated Form Guide Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {splitPresets.map((preset) => {
+                        const guide = getMainExerciseFormGuide(preset.name);
+                        return (
+                          <div
+                            key={preset.name}
+                            className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 flex flex-col justify-between gap-4"
+                          >
+                            <div className="space-y-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="space-y-0.5 min-w-0">
+                                  <h4 className="text-base font-bold font-display text-slate-900 dark:text-white leading-snug">
+                                    {preset.name}
+                                  </h4>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                    <span className="font-semibold text-purple-600 dark:text-purple-400">
+                                      {preset.targetMuscle}
+                                    </span>
+                                    <span aria-hidden="true" className="text-slate-400">
+                                      ·
+                                    </span>
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      {preset.category}
+                                    </span>
+                                    {preset.optional && (
+                                      <>
+                                        <span
+                                          aria-hidden="true"
+                                          className="text-slate-400"
+                                        >
+                                          ·
+                                        </span>
+                                        <span className="font-semibold text-orange-600 dark:text-orange-400">
+                                          Optional
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {guide && (
+                                <div className="flex flex-col sm:flex-row items-start gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => openPresetGuideModal(preset)}
+                                    className="cursor-pointer shrink-0 w-full sm:w-auto"
+                                    title={`View full form guide for ${preset.name}`}
+                                  >
+                                    <ExerciseDiagram
+                                      diagramKey={guide.diagramKey}
+                                      title={preset.name}
+                                      compact
+                                      className="w-full sm:w-32 h-28 sm:h-24"
+                                    />
+                                  </button>
+                                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed min-w-0">
+                                    <p>{guide.steps[0]}</p>
+                                    <p className="text-slate-500 dark:text-slate-400">
+                                      {guide.steps[1]}
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                              <button
+                                type="button"
+                                onClick={() => openPresetGuideModal(preset)}
+                                className="flex-1 min-h-[40px] px-3 py-2 text-xs font-semibold text-purple-700 dark:text-purple-300 bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-800 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                Full Steps & Form
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applyPresetToForm(preset)}
+                                className="flex-1 min-h-[40px] px-3 py-2 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                Log Exercise
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* PHASE 3: POST-WORKOUT COOLDOWN */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                      <div className="flex items-center gap-2">
+                        <Wind className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
+                        <h3 className="text-lg font-bold font-display text-slate-900 dark:text-white">
+                          {activeRoutine.cooldownTitle}
+                        </h3>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {
+                          activeRoutine.cooldownExercises.filter((e) =>
+                            checkedIds.includes(e.id)
+                          ).length
+                        }
+                        /{activeRoutine.cooldownExercises.length} done today
+                      </span>
+                    </div>
+
+                    {/* Generated Post-Workout Cooldown Visual Strip */}
+                    <GuideSheetImage
+                      src={activeRoutine.cooldownImage}
+                      alt={activeRoutine.cooldownImageAlt}
+                    />
+
+                    {/* Cooldown Stretches Table */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <th className="py-2.5 pr-3">Stretch</th>
+                            <th className="py-2.5 px-3 text-right">Duration</th>
+                            <th className="py-2.5 pl-3 text-right">
+                              Illustration
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                          {activeRoutine.cooldownExercises.map((item) => {
+                            const isChecked = checkedIds.includes(item.id);
+                            return (
+                              <tr
+                                key={item.id}
+                                className="hover:bg-purple-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                <td className="py-3 pr-3">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleRoutineExerciseCheck(
+                                        todayKey,
+                                        item.id
+                                      )
+                                    }
+                                    className="flex items-center gap-3 text-left cursor-pointer"
+                                  >
+                                    <span
+                                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                        isChecked
+                                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950'
+                                      }`}
+                                    >
+                                      {isChecked && (
+                                        <Check className="w-3.5 h-3.5" />
+                                      )}
+                                    </span>
+                                    <div>
+                                      <div
+                                        className={`text-sm font-semibold ${
+                                          isChecked
+                                            ? 'line-through text-slate-400 dark:text-slate-500'
+                                            : 'text-slate-900 dark:text-white'
+                                        }`}
+                                      >
+                                        {item.name}
+                                      </div>
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                                        {item.targetArea}
+                                      </div>
+                                    </div>
+                                  </button>
+                                </td>
+                                <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                  {item.durationOrReps}
+                                </td>
+                                <td className="py-3 pl-3 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openRoutineItemModal(
+                                        item,
+                                        'Post-Workout Cooldown'
+                                      )
+                                    }
+                                    className="px-3 py-1.5 text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 border border-purple-200/80 dark:border-purple-900/60 hover:bg-purple-600 hover:text-white rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    How to Do
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </section>
         )}
 
