@@ -366,7 +366,6 @@ function generateSafeId(): string {
 type ActiveSection =
   | 'log'
   | 'history'
-  | 'analytics'
   | 'library'
   | 'creatine'
   | 'summary'
@@ -616,6 +615,17 @@ function GymTrackerContent() {
     tip: string;
     presetToLog?: ExercisePreset;
   } | null>(null);
+
+  const [collapsedSessionDates, setCollapsedSessionDates] = useState<
+    Record<string, boolean>
+  >({});
+
+  const toggleSessionCollapsed = (sessionDate: string) => {
+    setCollapsedSessionDates((prev) => ({
+      ...prev,
+      [sessionDate]: !prev[sessionDate],
+    }));
+  };
 
   useEffect(() => {
     saveStoredRoutineChecks(routineChecksByDate);
@@ -2213,17 +2223,6 @@ function GymTrackerContent() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveSection('analytics')}
-              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeSection === 'analytics'
-                  ? 'border-white text-white font-semibold'
-                  : 'border-transparent hover:text-white'
-              }`}
-            >
-              Personal Records
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveSection('library')}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'library'
@@ -2278,7 +2277,6 @@ function GymTrackerContent() {
             [
               { id: 'log', label: 'Log' },
               { id: 'history', label: 'Dates' },
-              { id: 'analytics', label: 'PRs' },
               { id: 'library', label: 'Presets' },
               { id: 'creatine', label: 'Creatine' },
               { id: 'summary', label: 'Summary' },
@@ -4557,14 +4555,46 @@ function GymTrackerContent() {
                   Edit individual workouts, repetitions, and weights, or move an entire session to a different training date.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveSection('log')}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Log New Set</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {metrics.sessionsByDate.length > 0 && (() => {
+                  const allCollapsed = metrics.sessionsByDate.every(
+                    (s) => Boolean(collapsedSessionDates[s.date])
+                  );
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextState: Record<string, boolean> = {};
+                        metrics.sessionsByDate.forEach((s) => {
+                          nextState[s.date] = !allCollapsed;
+                        });
+                        setCollapsedSessionDates(nextState);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg hover:border-purple-400 dark:hover:border-purple-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {allCollapsed ? (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>Expand All</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          <span>Collapse All</span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('log')}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-gradient-to-r from-purple-600 to-violet-600 text-white rounded-lg hover:from-purple-500 hover:to-violet-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log New Set</span>
+                </button>
+              </div>
             </div>
 
             {metrics.sessionsByDate.length === 0 ? (
@@ -4581,29 +4611,57 @@ function GymTrackerContent() {
                 {metrics.sessionsByDate.map((session) => {
                   const isReassigningDate =
                     reassigningSessionDate === session.date;
+                  const isCollapsed = Boolean(
+                    collapsedSessionDates[session.date]
+                  );
                   return (
                     <div
                       key={session.date}
-                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                            {session.date}
-                          </span>
-                          <span aria-hidden="true" className="text-slate-400">
-                            ·
-                          </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {new Date(
-                              `${session.date}T12:00:00`
-                            ).toLocaleDateString('en-US', {
-                              weekday: 'long',
-                              month: 'long',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
-                          </span>
+                      <div
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isCollapsed
+                            ? ''
+                            : 'border-b border-slate-200 dark:border-slate-800 pb-3'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                          <button
+                            type="button"
+                            onClick={() => toggleSessionCollapsed(session.date)}
+                            aria-expanded={!isCollapsed}
+                            aria-label={
+                              isCollapsed
+                                ? `Expand training session for ${session.date}`
+                                : `Collapse training session for ${session.date}`
+                            }
+                            className="inline-flex items-center gap-2 text-left group cursor-pointer"
+                          >
+                            <span className="w-7 h-7 rounded-lg bg-purple-50 dark:bg-purple-950/50 border border-purple-200/80 dark:border-purple-800/60 flex items-center justify-center text-purple-700 dark:text-purple-300 group-hover:bg-purple-600 group-hover:text-white transition-colors shrink-0">
+                              {isCollapsed ? (
+                                <ChevronDown className="w-4 h-4" />
+                              ) : (
+                                <ChevronUp className="w-4 h-4" />
+                              )}
+                            </span>
+                            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white group-hover:text-purple-700 dark:group-hover:text-purple-300 transition-colors">
+                              {session.date}
+                            </span>
+                            <span aria-hidden="true" className="text-slate-400">
+                              ·
+                            </span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              {new Date(
+                                `${session.date}T12:00:00`
+                              ).toLocaleDateString('en-US', {
+                                weekday: 'long',
+                                month: 'long',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}
+                            </span>
+                          </button>
 
                           {(() => {
                             const sessionAllLocked = session.entries.every(
@@ -4701,6 +4759,7 @@ function GymTrackerContent() {
                         </div>
                       </div>
 
+                      {!isCollapsed && (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-sm">
                           <thead>
@@ -4990,73 +5049,10 @@ function GymTrackerContent() {
                           </tbody>
                         </table>
                       </div>
+                      )}
                     </div>
                   );
                 })}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* SECTION 3: PERSONAL RECORDS & STRENGTH ANALYTICS */}
-        {activeSection === 'analytics' && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-              <div>
-                <h2 className="text-lg font-bold font-display text-slate-900 dark:text-white">
-                  Personal Records & Estimated 1RM Table
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Peak weight lifted and Epley estimated one-rep maximum for every logged movement.
-                </p>
-              </div>
-            </div>
-
-            {metrics.personalRecords.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                Log workout sets to automatically compute personal records and 1RM benchmarks.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 pr-3">Workout / Exercise</th>
-                      <th className="py-2.5 px-3">Muscle Group</th>
-                      <th className="py-2.5 px-3 text-right">Logged Sets</th>
-                      <th className="py-2.5 px-3 text-right">Heaviest Set</th>
-                      <th className="py-2.5 px-3 text-right">Est. 1RM</th>
-                      <th className="py-2.5 pl-3 text-right">PR Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 text-sm">
-                    {metrics.personalRecords.map((pr) => (
-                      <tr
-                        key={pr.exercise}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                      >
-                        <td className="py-3 pr-3 font-semibold text-slate-900 dark:text-white">
-                          {pr.exercise}
-                        </td>
-                        <td className="py-3 px-3 text-xs text-slate-500 dark:text-slate-400">
-                          {pr.category}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
-                          {pr.totalSets}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                          {pr.maxWeight} {pr.unit} × {pr.repsAtMax}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-purple-600 dark:text-purple-400">
-                          {pr.best1RM} {pr.unit}
-                        </td>
-                        <td className="py-3 pl-3 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                          {pr.date}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
           </section>
